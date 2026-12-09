@@ -185,7 +185,18 @@ Each question, the answer and the critic verdict are stored in a local SQLite fi
 
 ## Deployment
 
-The server is one Docker image (no PyTorch) that serves the page and the API. Free options checked in December 2026:
+The server is one Docker image (no PyTorch) that serves the page and the API.
+
+Memory, measured on Windows in December 2026 (resident set size of the server process):
+
+| Embedding backend | After loading the model | After a full pipeline run* |
+|---|---|---|
+| fastembed, ONNX (default) | 228 MB | 356 MB peak |
+| sentence-transformers, PyTorch | 592 MB | not run |
+
+\*Live retrieval with a stand-in LLM (`scripts/live_checks/check_pipeline_stub_llm.py`). Both backends returned the same vectors for 33 test texts (cosine 1.0000 between them). Memory on a Linux host will differ somewhat; it has not been measured there yet.
+
+Free options checked in December 2026:
 
 | Host | Free allowance | Notes |
 |---|---|---|
@@ -193,7 +204,7 @@ The server is one Docker image (no PyTorch) that serves the page and the API. Fr
 | [Koyeb](https://www.koyeb.com/docs/reference/instances) | One free service with 512 MB RAM and 0.1 vCPU | Deploy the Dockerfile from GitHub; set `GROQ_API_KEY` as a secret and `RECON_TRUST_PROXY=1`. |
 | Hugging Face Spaces | Creating a Gradio or Docker Space on CPU now requires a paid plan ([docs](https://huggingface.co/docs/hub/en/spaces-overview)) | The old v1 Space is no longer the recommended home. |
 
-Free hosts have ephemeral disks, so session memory (`data/sessions.db`) is lost on each restart or sleep. Each run uses the Groq free tier of whoever deploys it; the API limits each client to 5 accepted requests a minute.
+Free hosts allow about 512 MB, which is why the ONNX backend is the default. They have ephemeral disks, so session memory (`data/sessions.db`) is lost on each restart or sleep. Each run uses the Groq free tier of whoever deploys it; the API limits each client to 5 accepted requests a minute.
 
 ## Project layout
 

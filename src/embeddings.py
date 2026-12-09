@@ -5,7 +5,14 @@ Two backends run the same model, all-MiniLM-L6-v2:
   fastembed              ONNX Runtime, no PyTorch. The default: it keeps the
                          server small enough for free 512 MB hosts.
   sentence-transformers  PyTorch. Used if fastembed is not installed, or when
-                         RECON_EMBEDDER=sentence-transformers.
+                         RECON_EMBEDDER=sentence-transformers. Note that
+                         fastembed pins huggingface-hub below 2.0 while recent
+                         transformers needs 2.4 or newer, so install one
+                         backend per environment.
+
+Measured: both backends gave identical vectors on 33 texts, and the process
+used 228 MB after loading the model with fastembed against 592 MB with
+PyTorch.
 
 Both return L2-normalised vectors, so cosine similarity is a dot product.
 """
