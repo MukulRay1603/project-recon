@@ -102,3 +102,4 @@ class ResearchState(TypedDict):
     calibration_bin: str                  # filled by critic for eval aggregation
     latency_ms: float
     paper_reliability_scores: dict        # {paper_id: ReliabilityScore.__dict__}
+    citation_check: dict                  # {total, grounded, ungrounded, grounded_rate}

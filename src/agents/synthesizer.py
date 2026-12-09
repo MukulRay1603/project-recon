@@ -6,6 +6,7 @@ from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
+from src.citations import check_citations, citation_note
 from src.llm_parsing import ClaimItem, invoke_parsed, parse_array
 from src.memory import save_turn, log_verdict
 
@@ -223,13 +224,21 @@ Synthesize a research position on this query using the evidence above."""
         ])
         raw = response.content.strip()
     except Exception as e:
+        # Log the details; never put raw exception text into the user's answer.
         logger.error(f"Synthesizer LLM call failed: {e}")
-        raw = f"POSITION:\nUnable to synthesize position due to error: {e}\n\nSUMMARY:\nError occurred during synthesis."
+        raw = ("The answer could not be written because the language model call failed. "
+               "The retrieved papers are listed below; please try again.")
 
     position, summary = _parse_position(raw)
 
     if not position:
         position = raw
+
+    # Check every citation against the evidence the LLM was shown.
+    citation_report = check_citations(position, papers, web_results)
+    if citation_report.total:
+        logger.info(f"Synthesizer: {citation_report.grounded}/{citation_report.total} citations grounded")
+    position = position + citation_note(citation_report)
 
     # Extract claims with confidence scoring
     claims = _extract_claims(position, papers, is_contradicted)
@@ -294,10 +303,10 @@ Synthesize a research position on this query using the evidence above."""
 
             # Signal label to human-readable
             signal_map = {
-                "FOUNDATIONAL": "HIGH — foundational work",
-                "CURRENT": "HIGH — current",
-                "DECLINING": "MEDIUM — declining relevance",
-                "SUPERSEDED": "LOW — likely superseded",
+                "FOUNDATIONAL": "HIGH: foundational work",
+                "CURRENT": "HIGH: current",
+                "DECLINING": "MEDIUM: declining relevance",
+                "SUPERSEDED": "LOW: likely superseded",
             }
             dominant = rs.get("dominant_signal", "DECLINING") if isinstance(rs, dict) else rs.dominant_signal
             score_val = rs.get("score", 0.0) if isinstance(rs, dict) else rs.score
@@ -320,6 +329,7 @@ Synthesize a research position on this query using the evidence above."""
         "claim_confidences": claims,
         "session_update": session_update,
         "export_md": export_md,
+        "citation_check": citation_report.as_dict(),
     }
 
 
@@ -355,7 +365,7 @@ def _build_export_md(
             flag = " ⚠️" if c.flagged else ""
             lines.append(
                 f"- **[{c.confidence.upper()}]** {c.text} "
-                f"— *{c.source_title} ({c.source_year})*{flag}"
+                f"- *{c.source_title} ({c.source_year})*{flag}"
             )
         lines.append("")
 

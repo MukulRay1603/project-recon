@@ -182,6 +182,9 @@ def verdict_html(state: dict) -> str:
             f"{retries} retr{'ies' if retries != 1 else 'y'}"]
     if latency:
         meta.append(f"{latency / 1000:.1f} s")
+    cites = state.get("citation_check") or {}
+    if cites.get("total"):
+        meta.append(f"{cites['grounded']} of {cites['total']} citations match retrieved papers")
     return (
         f"<div class='rc-card rc-tone-{tone}'>"
         f"<div class='rc-verdict'><span class='rc-pill rc-tone-{tone}'>{esc(label)}</span>"
