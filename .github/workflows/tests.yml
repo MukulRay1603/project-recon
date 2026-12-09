@@ -20,7 +20,7 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - name: Lint (ruff, error rules)
-        run: ruff check app.py src tests scripts
+        run: ruff check app.py api.py src tests scripts eval/benchmark.py
       # Unit tests only: no network and no API keys. Scripts in
       # scripts/live_checks/ hit live APIs and are run by hand.
       - name: Unit tests
@@ -38,3 +38,13 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker build -t recon .
+      - name: Smoke test (imports, no keys)
+        run: docker run --rm recon python -c "import app, api; print('ok')"

@@ -43,31 +43,7 @@ LLM_MISSING_MSG = (
     "or set RECON_LLM_PROVIDER=ollama to use a local model with no key."
 )
 
-# Input limits. The question goes into several LLM prompts and search queries,
-# so very long input only costs tokens and rate limit without helping retrieval.
-MAX_QUERY_CHARS = 500
-DECAY_OPTIONS = ("linear", "log", "none")
-_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def validate_inputs(query, session_id, decay_config):
-    """Normalise user input. Returns (query, session_id, decay_config, error_message).
-
-    The query is stripped of control characters and surrounding whitespace.
-    A session id that is not a UUID (for example one edited in the browser)
-    is replaced with a fresh one, so it can never address another session's
-    rows by guesswork. Unknown decay values fall back to "linear".
-    """
-    query = "".join(ch for ch in str(query or "") if ch.isprintable() or ch in "\n\t").strip()
-    if not (isinstance(session_id, str) and _UUID_RE.match(session_id)):
-        session_id = str(uuid.uuid4())
-    if decay_config not in DECAY_OPTIONS:
-        decay_config = "linear"
-    error = None
-    if len(query) > MAX_QUERY_CHARS:
-        error = (f"Your question is {len(query)} characters long. Please keep it under "
-                 f"{MAX_QUERY_CHARS} characters; a short, specific question retrieves better papers.")
-    return query, session_id, decay_config, error
+from src.validation import DECAY_OPTIONS, MAX_QUERY_CHARS, validate_inputs  # noqa: E402,F401
 
 
 def friendly_error(e: Exception) -> str:
