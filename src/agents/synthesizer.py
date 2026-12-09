@@ -3,8 +3,7 @@ import json
 import re
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
-from src.llm_config import LLM_TIMEOUT_S, LLM_MAX_RETRIES
+from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
@@ -15,13 +14,13 @@ logger = logging.getLogger(__name__)
 
 CURRENT_YEAR = datetime.now().year
 
-_llm: ChatGroq | None = None
+_llm = None
 
 
-def get_llm() -> ChatGroq:
+def get_llm():
     global _llm
     if _llm is None:
-        _llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.3, timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
+        _llm = get_chat_model(temperature=0.3)
     return _llm
 
 
