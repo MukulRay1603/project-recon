@@ -113,3 +113,29 @@ def test_critic_node_stale_logic_ignores_opposing_papers(monkeypatch):
     out = critic.critic_node(state)
     assert scored["ids"] == ["s0", "s1", "s2", "s3"]
     assert out["critic_verdict"] == "PASS"
+
+
+def test_counter_evidence_uses_openalex_when_s2_returns_nothing(monkeypatch):
+    import numpy as np
+
+    from src import retriever_utils
+    from src.agents import counter_evidence
+
+    monkeypatch.setattr("src.retriever_utils.search_semantic_scholar", lambda q, limit, decay_config: [])
+    monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results=5, sort=None: [
+        {"title": "A critique", "abstract": "limitations", "year": 2024, "citation_count": 3,
+         "paper_id": "openalex:10.1/crit", "doi": "10.1/crit"},
+        {"title": "Supporting copy", "abstract": "x", "year": 2023, "citation_count": 3,
+         "paper_id": "openalex:10.1/sup", "doi": "10.1/SUP"},
+    ])
+
+    class Emb:
+        def encode(self, texts):
+            return np.ones((len(texts), 2))
+    monkeypatch.setattr(retriever_utils, "get_embedder", lambda: Emb())
+    supporting = [Paper(title="S", abstract="a", year=2022, citation_count=1, paper_id="s2-1", doi="10.1/sup")]
+    out = counter_evidence.counter_evidence_node({
+        "original_query": "dropout improves generalization", "sub_questions": ["dropout generalization"],
+        "retrieved_papers": supporting})
+    titles = [p.title for p in out["opposing_papers"]]
+    assert titles == ["A critique"]  # same-DOI supporting paper excluded, case-insensitive

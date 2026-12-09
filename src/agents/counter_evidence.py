@@ -147,20 +147,31 @@ def counter_evidence_node(state: ResearchState) -> ResearchState:
     if not is_enabled():
         return {**state, "opposing_papers": []}
 
-    from src.retriever_utils import search_semantic_scholar
+    from src import openalex_utils
+    from src.retriever_utils import openalex_to_papers, search_semantic_scholar
 
     queries = build_counter_queries(
         state.get("original_query", ""), state.get("sub_questions") or []
     )
     decay_config = state.get("decay_config", "linear")
-    supporting_ids = {p.paper_id for p in (state.get("retrieved_papers") or []) if p.paper_id}
+    supporting = state.get("retrieved_papers") or []
+    supporting_ids = {p.paper_id for p in supporting if p.paper_id}
+    supporting_dois = {p.doi.lower() for p in supporting if p.doi}
 
     def _fetch(q: str) -> list[Paper]:
+        # Semantic Scholar plus OpenAlex: without an S2 key nearly every S2
+        # request is refused (429), which left this step with no candidates.
+        papers: list[Paper] = []
         try:
-            return search_semantic_scholar(q, limit=COUNTER_LIMIT_PER_QUESTION, decay_config=decay_config)
+            papers += search_semantic_scholar(q, limit=COUNTER_LIMIT_PER_QUESTION, decay_config=decay_config)
         except Exception as e:  # never let counter-evidence break the main pipeline
-            logger.warning(f"Counter-evidence search failed for '{q}': {e}")
-            return []
+            logger.warning(f"Counter-evidence S2 search failed for '{q}': {e}")
+        try:
+            raw = openalex_utils.search_openalex(q, max_results=COUNTER_LIMIT_PER_QUESTION)
+            papers += openalex_to_papers(q, raw, decay_config)
+        except Exception as e:
+            logger.warning(f"Counter-evidence OpenAlex search failed for '{q}': {e}")
+        return papers
 
     # S2 calls go through the shared rate limiter in retriever_utils, so
     # running them in threads is safe.
@@ -169,12 +180,16 @@ def counter_evidence_node(state: ResearchState) -> ResearchState:
 
     opposing: list[Paper] = []
     seen: set[str] = set(supporting_ids)
+    seen_dois: set[str] = set(supporting_dois)
     for papers in results:
         for p in papers:
-            if p.paper_id and p.paper_id in seen:
+            doi = (p.doi or "").lower()
+            if (p.paper_id and p.paper_id in seen) or (doi and doi in seen_dois):
                 continue  # already a supporting paper, or a duplicate
             if p.paper_id:
                 seen.add(p.paper_id)
+            if doi:
+                seen_dois.add(doi)
             p.source = f"{p.source}+counter"
             opposing.append(p)
 

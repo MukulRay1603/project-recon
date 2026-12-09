@@ -42,6 +42,9 @@ THRESHOLD_CURRENT_RELIABILITY = 0.60
 THRESHOLD_CURRENT_RECENCY = 0.70
 THRESHOLD_DECLINING_LOW = 0.35
 
+# Concurrent OpenAlex citation lookups (keep under the 10 requests/second limit)
+CENTRALITY_WORKERS = 4
+
 # Signal weights
 W_CENTRALITY = 0.4
 W_RECENCY = 0.3
@@ -208,13 +211,19 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
         return {}
 
     # Step 1: Centrality (OpenAlex DOI lookup if available, else S2 count)
-    centralities = []
-    for p in papers:
-        c = _compute_centrality(
+    # One OpenAlex lookup per paper with a DOI. Run them concurrently (the
+    # free tier allows 10 requests/second per IP); measured 7.5 s for the
+    # critic step with 19 papers when they ran one at a time.
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(p):
+        return _compute_centrality(
             citation_count=getattr(p, "citation_count", 0) or 0,
             doi=getattr(p, "doi", "") or "",
         )
-        centralities.append(c)
+
+    with ThreadPoolExecutor(max_workers=CENTRALITY_WORKERS) as pool:
+        centralities = list(pool.map(_one, papers))
 
     # Step 2: Recency
     recencies = [_compute_recency(getattr(p, "year", None)) for p in papers]
