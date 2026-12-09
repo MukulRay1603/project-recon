@@ -47,4 +47,4 @@ jobs:
       - name: Build image
         run: docker build -t recon .
       - name: Smoke test (imports, no keys)
-        run: docker run --rm recon python -c "import app, api; print('ok')"
+        run: docker run --rm recon python -c "import api; print('ok')"

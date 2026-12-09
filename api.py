@@ -64,10 +64,11 @@ limiter = RateLimiter()
 
 
 def client_key(request: Request) -> str:
-    """Client address. Behind a reverse proxy set RECON_TRUST_PROXY=1 so the
-    first X-Forwarded-For address is used instead of the proxy's."""
+    """Client address. Behind one reverse proxy set RECON_TRUST_PROXY=1: the
+    last X-Forwarded-For entry is the address the proxy itself saw. Earlier
+    entries come from the client and could be forged to dodge the limit."""
     if os.getenv("RECON_TRUST_PROXY") == "1":
-        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
         if forwarded:
             return forwarded
     return request.client.host if request.client else "unknown"

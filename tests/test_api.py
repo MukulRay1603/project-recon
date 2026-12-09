@@ -94,3 +94,13 @@ def test_next_step_routing():
     assert api.next_step("critic", {"critic_verdict": "STALE", "retry_count": 2}) == "synthesizer"
     assert api.next_step("retry_retriever", {}) == "critic"
     assert api.next_step("synthesizer", {}) is None
+
+
+def test_client_key_uses_proxy_hop_not_client_header(monkeypatch):
+    from starlette.requests import Request
+
+    req = Request({"type": "http", "client": ("10.0.0.1", 1), "headers": [
+        (b"x-forwarded-for", b"6.6.6.6, 203.0.113.7")]})
+    assert api.client_key(req) == "10.0.0.1"
+    monkeypatch.setenv("RECON_TRUST_PROXY", "1")
+    assert api.client_key(req) == "203.0.113.7"

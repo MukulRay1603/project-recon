@@ -1,3 +1,4 @@
 # Local run: runtime deps plus the Gradio version the Space uses.
 -r requirements.txt
+# Optional: the older Gradio interface (python app.py)
 gradio>=6.16.0,<7

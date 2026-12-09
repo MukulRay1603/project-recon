@@ -13,9 +13,14 @@ pydantic>=2.7
 requests>=2.33.0
 ddgs
 tavily-python
-sentence-transformers
-scikit-learn
+# Embeddings via ONNX Runtime (no PyTorch). To use PyTorch instead, install
+# sentence-transformers and set RECON_EMBEDDER=sentence-transformers.
+fastembed>=0.7
 
 # Utilities
 python-dotenv
 numpy
+
+# Web server (v2 page and HTTP API)
+fastapi>=0.115
+uvicorn>=0.30

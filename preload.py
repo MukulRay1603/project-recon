@@ -1,5 +1,6 @@
-# Forces model download during build so startup is instant
-from sentence_transformers import SentenceTransformer
-print("Downloading all-MiniLM-L6-v2...")
-SentenceTransformer("all-MiniLM-L6-v2")
-print("Model ready.")
+"""Download and load the embedding model ahead of time (Docker build, first deploy)."""
+from src.embeddings import get_embedder
+
+e = get_embedder()
+e.encode(["warm up"])
+print(f"Embedding model ready ({e.name}).")

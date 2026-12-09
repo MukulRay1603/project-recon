@@ -9,9 +9,8 @@ from datetime import datetime
 from typing import Optional
 
 from dotenv import load_dotenv
-# sentence-transformers / sklearn are imported lazily inside the functions
-# that need them, so importing this module (e.g. in unit tests or CI) does
-# not pull in torch.
+# The embedding model is loaded lazily (src/embeddings.py), so importing
+# this module in unit tests or CI loads no model.
 
 from src.state import Paper, WebResult
 
@@ -22,17 +21,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Embedding model — loaded once at module level (CPU, fast)
 # ---------------------------------------------------------------------------
-_embedder = None
-_embedder_lock = threading.Lock()
-
 def get_embedder():
-    global _embedder
-    # Lock so parallel retrieval threads don't load the model twice.
-    with _embedder_lock:
-        if _embedder is None:
-            from sentence_transformers import SentenceTransformer
-            _embedder = SentenceTransformer("all-MiniLM-L6-v2")
-    return _embedder
+    # Kept here so callers and tests can patch retriever_utils.get_embedder.
+    from src.embeddings import get_embedder as _get
+
+    return _get()
 
 
 # ---------------------------------------------------------------------------
@@ -246,18 +239,16 @@ def search_semantic_scholar(
     if not raw_papers:
         return []
 
-    from sklearn.metrics.pairwise import cosine_similarity
+    from src.embeddings import cosine_to_query
 
     embedder = get_embedder()
-    query_vec = embedder.encode([query])
+    texts = [r.get("abstract") or r.get("title") or "No abstract available" for r in raw_papers]
+    vecs = embedder.encode([query] + texts)  # one batch instead of one call per paper
+    sims = cosine_to_query(vecs[0], vecs[1:])
 
     papers = []
-    for r in raw_papers:
-        abstract = r.get("abstract") or ""
-        if not abstract:
-            abstract = r.get("title") or "No abstract available"
-        abstract_vec = embedder.encode([abstract])
-        sim = float(cosine_similarity(query_vec, abstract_vec)[0][0])
+    for r, abstract, sim in zip(raw_papers, texts, sims):
+        sim = float(sim)
 
         year = r.get("year") or 0
         citations = r.get("citationCount") or 0
@@ -300,12 +291,12 @@ def openalex_to_papers(query: str, results: list[dict], decay_config: str = "lin
     rows = [r for r in results or [] if r.get("title") and r.get("year")]
     if not rows:
         return []
-    from sklearn.metrics.pairwise import cosine_similarity
+    from src.embeddings import cosine_to_query
 
     embedder = get_embedder()
-    query_vec = embedder.encode([query])
     texts = [r.get("abstract") or r["title"] for r in rows]
-    sims = cosine_similarity(query_vec, embedder.encode(texts))[0]
+    vecs = embedder.encode([query] + texts)
+    sims = cosine_to_query(vecs[0], vecs[1:])
     papers = []
     for r, sim in zip(rows, sims):
         papers.append(Paper(
