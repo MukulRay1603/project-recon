@@ -72,3 +72,25 @@ def test_rate_limit(monkeypatch, client):
     assert codes == [200, 200, 429]
     clock[0] = 61
     assert client.post("/research", json={"question": "q?"}).status_code == 200
+
+
+def test_web_page_and_assets_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "<title>RECON" in r.text
+    for asset in ("static/app.js", "static/style.css"):
+        assert client.get("/" + asset).status_code == 200
+
+
+def test_stream_step_reports_next_node(client):
+    import json as _json
+    text = client.post("/research/stream", json={"question": "q?"}).text
+    step = next(b for b in text.split("\n\n") if b.startswith("event: step"))
+    payload = _json.loads(step.split("data: ", 1)[1])
+    assert payload["node"] == "planner" and payload["next"] == "retriever"
+
+
+def test_next_step_routing():
+    assert api.next_step("critic", {"critic_verdict": "STALE", "retry_count": 1}) == "retry_retriever"
+    assert api.next_step("critic", {"critic_verdict": "STALE", "retry_count": 2}) == "synthesizer"
+    assert api.next_step("retry_retriever", {}) == "critic"
+    assert api.next_step("synthesizer", {}) is None

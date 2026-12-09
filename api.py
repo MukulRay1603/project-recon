@@ -4,6 +4,7 @@ Run locally:  uvicorn api:app --port 8000
 Docs:         http://127.0.0.1:8000/docs
 
 Endpoints
+  GET  /                  the web page (web/index.html)
   GET  /health            configuration status (never returns keys)
   POST /research          run the pipeline, return the result as JSON
   POST /research/stream   same, as server-sent events, one per pipeline step
@@ -23,7 +24,9 @@ from collections import defaultdict, deque
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src import llm_config
@@ -94,7 +97,8 @@ def _checked(req: ResearchRequest) -> tuple[str, str, str]:
 def _paper(p, scores: dict) -> dict:
     rs = scores.get(p.paper_id) or {}
     return {"title": p.title, "year": p.year, "doi": p.doi or None, "citations": p.citation_count,
-            "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal")}
+            "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
+            "reason": rs.get("reason")}
 
 
 def result_json(state: dict) -> dict:
@@ -114,8 +118,39 @@ def result_json(state: dict) -> dict:
     }
 
 
+PIPELINE = ["session_loader", "planner", "retriever", "counter_evidence", "critic"]
+
+
+def next_step(node: str, state: dict) -> str | None:
+    """The node the graph runs after `node`, for progress display."""
+    if node == "critic":
+        done = state.get("critic_verdict") in ("PASS", "FORCED_PASS") or (state.get("retry_count") or 0) >= 2
+        return "synthesizer" if done else "retry_retriever"
+    if node == "retry_retriever":
+        return "critic"
+    if node in PIPELINE[:-1]:
+        return PIPELINE[PIPELINE.index(node) + 1]
+    return None
+
+
 app = FastAPI(title="RECON API", version="1.0",
               description="Literature research with stale-evidence detection.")
+
+
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+# Only needed when the page is hosted on another origin (for example GitHub
+# Pages): RECON_CORS_ORIGINS=https://user.github.io
+_origins = [o.strip() for o in os.getenv("RECON_CORS_ORIGINS", "").split(",") if o.strip()]
+if _origins:
+    app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST"],
+                       allow_headers=["Content-Type"])
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(os.path.join(WEB_DIR, "index.html"))
 
 
 @app.get("/health")
@@ -158,7 +193,9 @@ def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_s
                     yield f"event: result\ndata: {json.dumps(result_json(state), default=str)}\n\n"
                 else:
                     step = (state.get("trace") or [{}])[-1]
-                    yield f"event: step\ndata: {json.dumps({'node': node, 'ms': step.get('ms')})}\n\n"
+                    payload = {"node": node, "ms": step.get("ms"), "next": next_step(node, state),
+                               "verdict": state.get("critic_verdict") if node == "critic" else None}
+                    yield f"event: step\ndata: {json.dumps(payload)}\n\n"
         except Exception:
             logger.exception("Pipeline error")
             yield "event: error\ndata: {\"detail\": \"The pipeline failed.\"}\n\n"
