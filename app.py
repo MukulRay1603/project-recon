@@ -29,23 +29,52 @@ except Exception as e:  # pragma: no cover
 # ---------------------------------------------------------------------------
 
 def env_status() -> dict:
+    from src.llm_config import llm_configured
+
     return {
-        "llm": bool(os.getenv("GROQ_API_KEY")),
+        "llm": llm_configured(),
         "s2_key": bool(os.getenv("S2_API_KEY")),
     }
 
 
 LLM_MISSING_MSG = (
     "The language model is not configured, so RECON cannot plan, judge or write an answer. "
-    "Set GROQ_API_KEY in a local .env file (or in the Space secrets) and restart the app."
+    "Set GROQ_API_KEY in a local .env file (or in the Space secrets) and restart the app, "
+    "or set RECON_LLM_PROVIDER=ollama to use a local model with no key."
 )
+
+# Input limits. The question goes into several LLM prompts and search queries,
+# so very long input only costs tokens and rate limit without helping retrieval.
+MAX_QUERY_CHARS = 500
+DECAY_OPTIONS = ("linear", "log", "none")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def validate_inputs(query, session_id, decay_config):
+    """Normalise user input. Returns (query, session_id, decay_config, error_message).
+
+    The query is stripped of control characters and surrounding whitespace.
+    A session id that is not a UUID (for example one edited in the browser)
+    is replaced with a fresh one, so it can never address another session's
+    rows by guesswork. Unknown decay values fall back to "linear".
+    """
+    query = "".join(ch for ch in str(query or "") if ch.isprintable() or ch in "\n\t").strip()
+    if not (isinstance(session_id, str) and _UUID_RE.match(session_id)):
+        session_id = str(uuid.uuid4())
+    if decay_config not in DECAY_OPTIONS:
+        decay_config = "linear"
+    error = None
+    if len(query) > MAX_QUERY_CHARS:
+        error = (f"Your question is {len(query)} characters long. Please keep it under "
+                 f"{MAX_QUERY_CHARS} characters; a short, specific question retrieves better papers.")
+    return query, session_id, decay_config, error
 
 
 def friendly_error(e: Exception) -> str:
     text = str(e)
     low = text.lower()
     if "api_key" in low or "401" in low or "invalid api key" in low or "authentication" in low:
-        return "The language model rejected the API key. Check GROQ_API_KEY and restart."
+        return "The language model rejected the API key. Check your LLM key (GROQ_API_KEY by default) and restart."
     if "429" in low or "rate limit" in low:
         return "A service is rate limiting requests right now. Wait a minute and try again."
     if "timeout" in low or "timed out" in low:
@@ -255,11 +284,16 @@ def run_query(query, session_id, decay_config, history, stream_fn=None, status=N
     """Yields tuples: (history, session_id, progress, verdict, papers, opposing, claims, session, export_md)."""
     status = status or env_status()
     history = list(history or [])
-    query = (query or "").strip()
-    session_id = session_id or str(uuid.uuid4())
+    query, session_id, decay_config, input_error = validate_inputs(query, session_id, decay_config)
     blank = (empty_html("No papers yet."), empty_html("No counter-evidence yet."))
 
     if not query:
+        yield (history, session_id, progress_html([]), verdict_html({}), *blank,
+               claims_html([]), gr.update(), gr.update())
+        return
+
+    if input_error:
+        history.append({"role": "assistant", "content": input_error})
         yield (history, session_id, progress_html([]), verdict_html({}), *blank,
                claims_html([]), gr.update(), gr.update())
         return
@@ -401,7 +435,7 @@ EXAMPLES = [
 
 def header_html(status: dict, banner: str | None = None) -> str:
     llm = ("<span class='rc-pill rc-tone-ok'>Language model ready</span>" if status["llm"]
-           else "<span class='rc-pill rc-tone-bad'>Language model not configured: set GROQ_API_KEY</span>")
+           else "<span class='rc-pill rc-tone-bad'>Language model not configured: set GROQ_API_KEY or use Ollama</span>")
     s2 = ("<span class='rc-pill rc-tone-ok'>Semantic Scholar key set</span>" if status["s2_key"]
           else "<span class='rc-pill rc-tone-warn'>No Semantic Scholar key: slower public rate limit</span>")
     ban = f"<div class='rc-banner'>{esc(banner)}</div>" if banner else ""
@@ -435,6 +469,7 @@ def build_demo(stream_fn=None, status=None, banner: str | None = None) -> gr.Blo
                     label="Research question",
                     lines=2,
                     max_lines=5,
+                    max_length=MAX_QUERY_CHARS,
                 )
                 with gr.Row():
                     submit_btn = gr.Button("Research", variant="primary", scale=3)
@@ -442,7 +477,7 @@ def build_demo(stream_fn=None, status=None, banner: str | None = None) -> gr.Blo
                 gr.Examples(EXAMPLES, inputs=query_input, label="Example questions")
                 with gr.Accordion("Settings", open=False):
                     decay_dropdown = gr.Dropdown(
-                        choices=["linear", "log", "none"], value="linear",
+                        choices=list(DECAY_OPTIONS), value="linear",
                         label="Recency decay used in paper ranking",
                     )
 
@@ -490,4 +525,6 @@ if __name__ == "__main__":
     from src.memory import init_db
 
     init_db()
-    build_demo().launch(css=CSS)
+    # Bounded queue: a public demo should shed load instead of piling up
+    # requests that would exhaust the free LLM tier.
+    build_demo().queue(max_size=16).launch(css=CSS)
