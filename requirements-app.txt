@@ -1,0 +1,3 @@
+# Local run: runtime deps plus the Gradio version the Space uses.
+-r requirements.txt
+gradio>=6.16.0,<7
