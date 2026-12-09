@@ -83,6 +83,7 @@ class ResearchState(TypedDict):
     retrieved_papers: list[Paper]
     citation_graph: dict                  # {paper_id: [cited_paper_ids]}
     web_results: list[WebResult]
+    opposing_papers: list[Paper]          # v2.1 — counter-evidence search, used only by the critic
 
     # --- Critic output ---
     critic_verdict: str                   # one of Verdict constants
@@ -101,3 +102,6 @@ class ResearchState(TypedDict):
     calibration_bin: str                  # filled by critic for eval aggregation
     latency_ms: float
     paper_reliability_scores: dict        # {paper_id: ReliabilityScore.__dict__}
+    citation_check: dict                  # {total, grounded, ungrounded, grounded_rate}
+    trace: list                           # per-node {node, ms, llm_calls, input_tokens, output_tokens}
+    reliability_history: list             # mean paper reliability per critic pass

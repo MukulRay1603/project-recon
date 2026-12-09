@@ -56,10 +56,10 @@ logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # ── Imports from your existing pipeline ──────────────────────────────────────
-from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.graph import run_recon
+from src.llm_config import get_chat_model
 from src.memory import init_db
 from src.retriever_utils import search_semantic_scholar
 from src.agents.planner import planner_node
@@ -79,12 +79,12 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 EVAL_LIMIT = int(os.getenv("EVAL_LIMIT", "0"))  # 0 = run all
 
 # Groq judge LLM — shared, lazy init
-_judge_llm: ChatGroq | None = None
+_judge_llm = None
 
-def get_judge() -> ChatGroq:
+def get_judge():
     global _judge_llm
     if _judge_llm is None:
-        _judge_llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.0)
+        _judge_llm = get_chat_model(temperature=0.0)
     return _judge_llm
 
 
@@ -98,7 +98,7 @@ def get_judge() -> ChatGroq:
 _MAX_WAIT_SECONDS = 600   # above this → assume daily limit, exit cleanly
 _MAX_RETRIES      = 6     # max backoff attempts before giving up on one call
 
-def _groq_call_with_backoff(llm: ChatGroq, messages: list) -> str:
+def _groq_call_with_backoff(llm, messages: list) -> str:
     """
     Invoke a Groq ChatGroq LLM with exponential backoff on 429 errors.
     Returns the response content string.

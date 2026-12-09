@@ -22,17 +22,18 @@ Dominant signal labels (for explainability in synthesizer output):
   SUPERSEDED:   reliability < 0.35
 """
 
-import math
 import logging
-import os
 from dataclasses import dataclass
 from typing import Optional
-import json
-import re
 
 logger = logging.getLogger(__name__)
 
-CURRENT_YEAR = 2026
+from datetime import datetime  # noqa: E402
+
+from src.llm_config import get_chat_model  # noqa: E402
+from src.prompt_safety import DATA_RULE, data  # noqa: E402
+
+CURRENT_YEAR = datetime.now().year
 
 # Reliability thresholds
 THRESHOLD_FOUNDATIONAL_RELIABILITY = 0.70
@@ -40,6 +41,9 @@ THRESHOLD_FOUNDATIONAL_CENTRALITY = 0.60
 THRESHOLD_CURRENT_RELIABILITY = 0.60
 THRESHOLD_CURRENT_RECENCY = 0.70
 THRESHOLD_DECLINING_LOW = 0.35
+
+# Concurrent OpenAlex citation lookups (keep under the 10 requests/second limit)
+CENTRALITY_WORKERS = 4
 
 # Signal weights
 W_CENTRALITY = 0.4
@@ -95,8 +99,8 @@ def _compute_coherence_batch(papers: list, query: str) -> list[float]:
     for i, p in enumerate(papers):
         abstract_snippet = (p.abstract or "")[:300]
         paper_summaries.append(
-            f"Paper {i+1}: [{p.year}] {p.title}\n"
-            f"Abstract: {abstract_snippet}"
+            f"Paper {i+1}: [{p.year}] {data(p.title, 300)}\n"
+            f"Abstract: {data(abstract_snippet)}"
         )
 
     papers_text = "\n\n".join(paper_summaries)
@@ -113,9 +117,10 @@ For each paper provided, assign a content_coherence score from 0.0 to 1.0:
 Respond ONLY with a JSON array of objects, one per paper, in the same order:
 [{"paper_index": 1, "coherence": 0.8, "reason": "one sentence"}, ...]
 
-Be concise. No other text."""
+Be concise. No other text.
+""" + DATA_RULE
 
-    user_prompt = f"""Research query context: {query[:200]}
+    user_prompt = f"""Research query context: {data(query, 200)}
 
 Papers to assess:
 {papers_text}
@@ -123,29 +128,24 @@ Papers to assess:
 Return ONLY the JSON array."""
 
     try:
-        from langchain_groq import ChatGroq
         from langchain_core.messages import SystemMessage, HumanMessage
 
-        llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
-            temperature=0.1,
-            api_key=os.environ.get("GROQ_API_KEY"),
-        )
-        response = llm.invoke([
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt),
-        ])
-        raw = response.content.strip()
+        from src.llm_parsing import CoherenceItem, invoke_parsed, parse_array
 
-        # Extract JSON array
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            data = json.loads(match.group())
-            scores = [0.5] * len(papers)  # default
-            for item in data:
-                idx = int(item.get("paper_index", 0)) - 1  # 1-indexed in prompt
-                if 0 <= idx < len(papers):
-                    scores[idx] = float(item.get("coherence", 0.5))
+        llm = get_chat_model(temperature=0.1)
+        items = invoke_parsed(
+            lambda msgs: llm.invoke(msgs).content.strip(),
+            [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
+            lambda raw: parse_array(raw, CoherenceItem),
+            schema="CoherenceItem",
+        )
+        if items:
+            # Papers the reply skipped keep a neutral 0.5. Values are clamped
+            # to [0, 1] by the schema, since LLM output is untrusted.
+            scores = [0.5] * len(papers)
+            for item in items:
+                if item.paper_index <= len(papers):
+                    scores[item.paper_index - 1] = item.coherence
             return scores
 
     except Exception as e:
@@ -211,13 +211,19 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
         return {}
 
     # Step 1: Centrality (OpenAlex DOI lookup if available, else S2 count)
-    centralities = []
-    for p in papers:
-        c = _compute_centrality(
+    # One OpenAlex lookup per paper with a DOI. Run them concurrently (the
+    # free tier allows 10 requests/second per IP); measured 7.5 s for the
+    # critic step with 19 papers when they ran one at a time.
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(p):
+        return _compute_centrality(
             citation_count=getattr(p, "citation_count", 0) or 0,
             doi=getattr(p, "doi", "") or "",
         )
-        centralities.append(c)
+
+    with ThreadPoolExecutor(max_workers=CENTRALITY_WORKERS) as pool:
+        centralities = list(pool.map(_one, papers))
 
     # Step 2: Recency
     recencies = [_compute_recency(getattr(p, "year", None)) for p in papers]

@@ -1,26 +1,28 @@
 import logging
-import json
 import re
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
+from src.citations import check_citations, citation_note
+from src.llm_parsing import ClaimItem, invoke_parsed, parse_array
 from src.memory import save_turn, log_verdict
+from src.prompt_safety import DATA_RULE, data
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
 CURRENT_YEAR = datetime.now().year
 
-_llm: ChatGroq | None = None
+_llm = None
 
 
-def get_llm() -> ChatGroq:
+def get_llm():
     global _llm
     if _llm is None:
-        _llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.3)
+        _llm = get_chat_model(temperature=0.3)
     return _llm
 
 
@@ -55,7 +57,8 @@ Rules:
 - Use ONLY the provided papers as sources. Do not invent citations.
 - Be precise and technical. This is for ML researchers.
 - Bold key technical terms using **term** markdown syntax.
-- Keep each section tight — no filler sentences."""
+- Keep each section tight — no filler sentences.
+""" + DATA_RULE
 
 
 CLAIM_EXTRACTOR_SYSTEM = """You are extracting individual claims from a research synthesis.
@@ -79,7 +82,8 @@ Confidence levels:
 - medium: older consensus or single recent paper
 - low: single source, contested, or pre-2020
 
-flagged: true if the claim is contested or came from a CONTRADICTED verdict."""
+flagged: true if the claim is contested or came from a CONTRADICTED verdict.
+""" + DATA_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -95,15 +99,15 @@ def _format_evidence(papers: list[Paper], web_results: list[WebResult]) -> str:
         if len(p.authors) > 2:
             author_str += " et al."
         lines.append(
-            f"\n[{i}] {p.title}\n"
+            f"\n[{i}] {data(p.title, 300)}\n"
             f"    Authors: {author_str} | Year: {p.year} | Citations: {p.citation_count}\n"
-            f"    Abstract: {p.abstract[:300]}..."
+            f"    Abstract: {data(p.abstract, 300)}"
         )
 
     if web_results:
         lines.append("\n=== Web Sources ===")
         for i, r in enumerate(web_results[:3], 1):
-            lines.append(f"\n[W{i}] {r.title}\n    {r.snippet[:200]}...")
+            lines.append(f"\n[W{i}] {data(r.title, 200)}\n    {data(r.snippet, 200)}")
 
     return "\n".join(lines)
 
@@ -141,26 +145,16 @@ Contradicted verdict: {is_contradicted}
 Extract 4-6 key claims as a JSON array."""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=CLAIM_EXTRACTOR_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            claims_data = json.loads(match.group())
-            claims = []
-            for c in claims_data:
-                if not isinstance(c, dict):
-                    continue
-                claims.append(Claim(
-                    text=c.get("text", ""),
-                    source_title=c.get("source_title", ""),
-                    source_year=int(c.get("source_year", 0)),
-                    confidence=c.get("confidence", "medium"),
-                    flagged=bool(c.get("flagged", False)),
-                ))
-            return claims
+        items = invoke_parsed(
+            lambda msgs: get_llm().invoke(msgs).content.strip(),
+            [SystemMessage(content=CLAIM_EXTRACTOR_SYSTEM), HumanMessage(content=prompt)],
+            lambda raw: parse_array(raw, ClaimItem),
+            schema="ClaimItem",
+        )
+        # One malformed claim (for example a non-numeric year) used to drop
+        # every claim; now only that item is skipped.
+        return [Claim(text=c.text, source_title=c.source_title, source_year=c.source_year or 0,
+                      confidence=c.confidence, flagged=c.flagged) for c in items]
     except Exception as e:
         logger.warning(f"Claim extraction failed: {e}")
 
@@ -217,7 +211,7 @@ def synthesizer_node(state: ResearchState) -> ResearchState:
     elif critic_verdict == "FORCED_PASS":
         verdict_note = "\nNOTE: Evidence is limited. Acknowledge uncertainty where appropriate.\n"
 
-    user_prompt = f"""Research query: {query}
+    user_prompt = f"""Research query: {data(query, 1000)}
 {verdict_note}
 {evidence}
 {prior_context}
@@ -233,13 +227,21 @@ Synthesize a research position on this query using the evidence above."""
         ])
         raw = response.content.strip()
     except Exception as e:
+        # Log the details; never put raw exception text into the user's answer.
         logger.error(f"Synthesizer LLM call failed: {e}")
-        raw = f"POSITION:\nUnable to synthesize position due to error: {e}\n\nSUMMARY:\nError occurred during synthesis."
+        raw = ("The answer could not be written because the language model call failed. "
+               "The retrieved papers are listed below; please try again.")
 
     position, summary = _parse_position(raw)
 
     if not position:
         position = raw
+
+    # Check every citation against the evidence the LLM was shown.
+    citation_report = check_citations(position, papers, web_results)
+    if citation_report.total:
+        logger.info(f"Synthesizer: {citation_report.grounded}/{citation_report.total} citations grounded")
+    position = position + citation_note(citation_report)
 
     # Extract claims with confidence scoring
     claims = _extract_claims(position, papers, is_contradicted)
@@ -304,10 +306,10 @@ Synthesize a research position on this query using the evidence above."""
 
             # Signal label to human-readable
             signal_map = {
-                "FOUNDATIONAL": "HIGH — foundational work",
-                "CURRENT": "HIGH — current",
-                "DECLINING": "MEDIUM — declining relevance",
-                "SUPERSEDED": "LOW — likely superseded",
+                "FOUNDATIONAL": "HIGH: foundational work",
+                "CURRENT": "HIGH: current",
+                "DECLINING": "MEDIUM: declining relevance",
+                "SUPERSEDED": "LOW: likely superseded",
             }
             dominant = rs.get("dominant_signal", "DECLINING") if isinstance(rs, dict) else rs.dominant_signal
             score_val = rs.get("score", 0.0) if isinstance(rs, dict) else rs.score
@@ -330,6 +332,7 @@ Synthesize a research position on this query using the evidence above."""
         "claim_confidences": claims,
         "session_update": session_update,
         "export_md": export_md,
+        "citation_check": citation_report.as_dict(),
     }
 
 
@@ -342,18 +345,18 @@ def _build_export_md(
 ) -> str:
     """Build the full session markdown export."""
     lines = [
-        f"# RECON Research Note",
-        f"",
+        "# RECON Research Note",
+        "",
         f"**Query:** {query}",
         f"**Verdict:** {state.get('critic_verdict', 'N/A')}",
         f"**Papers used:** {len(state.get('retrieved_papers') or [])}",
-        f"",
-        f"---",
-        f"",
-        f"## Position",
-        f"",
+        "",
+        "---",
+        "",
+        "## Position",
+        "",
         position,
-        f"",
+        "",
     ]
 
     if summary:
@@ -365,7 +368,7 @@ def _build_export_md(
             flag = " ⚠️" if c.flagged else ""
             lines.append(
                 f"- **[{c.confidence.upper()}]** {c.text} "
-                f"— *{c.source_title} ({c.source_year})*{flag}"
+                f"- *{c.source_title} ({c.source_year})*{flag}"
             )
         lines.append("")
 

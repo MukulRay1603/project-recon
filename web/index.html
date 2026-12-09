@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RECON: research with stale-evidence checks</title>
+<meta name="description" content="Ask a machine learning research question. RECON finds papers, checks whether the evidence is current or contested, and writes a cited answer.">
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>RECON</h1>
+    <p class="tag">Asks the literature, then checks whether the answer is still true.</p>
+    <span id="status" class="status" aria-live="polite">Checking server...</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <form id="ask" class="ask" autocomplete="off">
+    <label for="q" class="sr">Research question</label>
+    <textarea id="q" name="q" rows="2" maxlength="500" required
+      placeholder="For example: Is batch normalization still needed in modern transformers?"></textarea>
+    <div class="row">
+      <label class="decay">Recency weighting
+        <select id="decay">
+          <option value="linear" selected>Linear</option>
+          <option value="log">Logarithmic</option>
+          <option value="none">None</option>
+        </select>
+      </label>
+      <span id="count" class="muted">0 / 500</span>
+      <button id="go" type="submit">Research</button>
+    </div>
+    <div class="examples">
+      <span class="muted">Try:</span>
+      <button type="button" class="ex">Is speculative decoding lossless in practice?</button>
+      <button type="button" class="ex">Does dropout still help when training large language models?</button>
+      <button type="button" class="ex">Are LSTMs still competitive with transformers for time series?</button>
+    </div>
+  </form>
+
+  <section id="progress" class="card hidden" aria-live="polite">
+    <h2>Progress</h2>
+    <ol id="steps" class="steps"></ol>
+  </section>
+
+  <section id="error" class="card bad hidden" role="alert"></section>
+
+  <section id="result" class="hidden">
+    <div id="verdict" class="card verdict"></div>
+    <div class="grid">
+      <article class="card answer">
+        <h2>Answer</h2>
+        <div id="answer" class="md"></div>
+      </article>
+      <aside class="side">
+        <div class="card">
+          <h2>Papers <span id="paper-count" class="muted"></span></h2>
+          <ul id="papers" class="papers"></ul>
+        </div>
+        <div class="card">
+          <h2>Claims</h2>
+          <ul id="claims" class="claims"></ul>
+        </div>
+        <details class="card">
+          <summary>Run details</summary>
+          <table id="trace" class="trace"></table>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section class="card how">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>Plan:</b> the question is split into three sub-questions.</li>
+      <li><b>Retrieve:</b> OpenAlex, Semantic Scholar and a web search, ranked by similarity, recency and citations.</li>
+      <li><b>Counter-evidence:</b> a separate search for critiques and failed replications.</li>
+      <li><b>Critic:</b> each paper gets a reliability score; the critic returns PASS, STALE, CONTRADICTED or INSUFFICIENT and retries the search if needed.</li>
+      <li><b>Answer:</b> a cited summary, with every citation checked against the papers actually retrieved.</li>
+    </ol>
+    <p class="muted">A run takes 30 to 90 seconds. Answers come from a language model and can be wrong; check the cited papers.
+      <a href="https://github.com/MukulRay1603/project-recon">Source code and evaluation</a>.</p>
+  </section>
+</main>
+
+<footer class="wrap muted foot">
+  RECON v2, open source. Questions are sent to the configured language model provider and kept in the server's session log, which is wiped when the server restarts. Do not enter private information.
+</footer>
+<script src="static/app.js"></script>
+</body>
+</html>

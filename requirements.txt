@@ -1,14 +1,26 @@
-# Core orchestration
-langgraph>=0.2.0
-langchain>=0.3.0
-langchain-groq
+# Runtime dependencies. Gradio itself is installed by Hugging Face Spaces from
+# `sdk_version` in README.md; for a local run install requirements-app.txt.
+# Minimum versions include fixes for published security advisories
+# (see docs/AUDIT_2026-12.md).
+
+# Orchestration and LLM clients
+langgraph>=1.0.10
+langchain-core>=1.3.3
+langchain-groq>=1.0
+pydantic>=2.7
 
 # Retrieval
+requests>=2.33.0
 ddgs
 tavily-python
-sentence-transformers
-scikit-learn
+# Embeddings via ONNX Runtime (no PyTorch). To use PyTorch instead, install
+# sentence-transformers and set RECON_EMBEDDER=sentence-transformers.
+fastembed>=0.7
 
 # Utilities
 python-dotenv
 numpy
+
+# Web server (v2 page and HTTP API)
+fastapi>=0.115
+uvicorn>=0.30

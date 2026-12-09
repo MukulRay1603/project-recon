@@ -1,14 +1,18 @@
 import logging
+import threading
 import time
-from dotenv import load_dotenv
-from langgraph.graph import StateGraph, END
 
-from src.state import ResearchState, Verdict
-from src.memory import init_db, load_session
+from dotenv import load_dotenv
+from langgraph.graph import END, StateGraph
+
+from src.agents.counter_evidence import counter_evidence_node
+from src.agents.critic import critic_node
 from src.agents.planner import planner_node
 from src.agents.retriever import retriever_node
-from src.agents.critic import critic_node
 from src.agents.synthesizer import synthesizer_node
+from src.memory import init_db, load_session
+from src.state import ResearchState, Verdict
+from src.tracing import traced
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -91,12 +95,17 @@ def retry_retriever_node(state: ResearchState) -> ResearchState:
     new_papers = result.get("retrieved_papers") or []
 
     seen_ids = {p.paper_id for p in existing_papers if p.paper_id}
+    seen_dois = {p.doi.lower() for p in existing_papers if p.doi}
     merged = list(existing_papers)
     for p in new_papers:
-        if p.paper_id not in seen_ids:
-            merged.append(p)
-            if p.paper_id:
-                seen_ids.add(p.paper_id)
+        doi = (p.doi or "").lower()
+        if (p.paper_id and p.paper_id in seen_ids) or (doi and doi in seen_dois):
+            continue
+        merged.append(p)
+        if p.paper_id:
+            seen_ids.add(p.paper_id)
+        if doi:
+            seen_dois.add(doi)
 
     # Sort merged by hybrid score
     merged.sort(key=lambda p: p.hybrid_score, reverse=True)
@@ -133,7 +142,7 @@ def build_graph() -> StateGraph:
     Build and compile the RECON LangGraph state machine.
 
     Flow:
-    session_loader → planner → retriever → critic
+    session_loader → planner → retriever → counter_evidence → critic
                                                ↓ PASS/FORCED_PASS
                                            synthesizer → END
                                                ↓ STALE/CONTRADICTED/INSUFFICIENT
@@ -142,18 +151,20 @@ def build_graph() -> StateGraph:
     graph = StateGraph(ResearchState)
 
     # Add nodes
-    graph.add_node("session_loader", session_loader_node)
-    graph.add_node("planner", planner_node)
-    graph.add_node("retriever", retriever_node)
-    graph.add_node("critic", critic_node)
-    graph.add_node("retry_retriever", retry_retriever_node)
-    graph.add_node("synthesizer", synthesizer_node)
+    graph.add_node("session_loader", traced("session_loader", session_loader_node))
+    graph.add_node("planner", traced("planner", planner_node))
+    graph.add_node("retriever", traced("retriever", retriever_node))
+    graph.add_node("counter_evidence", traced("counter_evidence", counter_evidence_node))
+    graph.add_node("critic", traced("critic", critic_node))
+    graph.add_node("retry_retriever", traced("retry_retriever", retry_retriever_node))
+    graph.add_node("synthesizer", traced("synthesizer", synthesizer_node))
 
     # Linear flow: session_loader → planner → retriever → critic
     graph.set_entry_point("session_loader")
     graph.add_edge("session_loader", "planner")
     graph.add_edge("planner", "retriever")
-    graph.add_edge("retriever", "critic")
+    graph.add_edge("retriever", "counter_evidence")
+    graph.add_edge("counter_evidence", "critic")
 
     # Conditional routing after critic
     graph.add_conditional_edges(
@@ -178,20 +189,8 @@ def build_graph() -> StateGraph:
 # Public run function
 # ---------------------------------------------------------------------------
 
-def run_recon(
-    query: str,
-    session_id: str,
-    decay_config: str = "linear",
-) -> ResearchState:
-    """
-    Run the full RECON pipeline for a query.
-    Returns the final state.
-    """
-    init_db()
-
-    graph = build_graph()
-
-    initial_state: ResearchState = {
+def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchState:
+    return {
         "original_query": query,
         "session_id": session_id,
         "session_context": None,
@@ -199,6 +198,7 @@ def run_recon(
         "retrieved_papers": [],
         "citation_graph": {},
         "web_results": [],
+        "opposing_papers": [],
         "critic_verdict": "",
         "critic_notes": "",
         "rewritten_questions": [],
@@ -210,7 +210,59 @@ def run_recon(
         "decay_config": decay_config,
         "calibration_bin": "",
         "latency_ms": 0.0,
+        "paper_reliability_scores": {},
+        "citation_check": {},
+        "trace": [],
+        "reliability_history": [],
     }
+
+
+_compiled = None
+_compiled_lock = threading.Lock()
+
+
+def get_graph():
+    """Compile the graph once per process; compiling on every request was wasted work."""
+    global _compiled
+    with _compiled_lock:
+        if _compiled is None:
+            _compiled = build_graph()
+    return _compiled
+
+
+def stream_recon(query: str, session_id: str, decay_config: str = "linear"):
+    """
+    Same pipeline as run_recon, but yields (node_name, state_so_far) after
+    each node finishes, so a UI can show progress per agent. The last item
+    is ("__done__", final_state) with latency_ms filled in.
+    """
+    init_db()
+    graph = get_graph()
+    state = dict(_initial_state(query, session_id, decay_config))
+    start = time.time()
+    for update in graph.stream(state, stream_mode="updates"):
+        for node, delta in update.items():
+            if delta:
+                state.update(delta)
+            yield node, state
+    state["latency_ms"] = (time.time() - start) * 1000
+    yield "__done__", state
+
+
+def run_recon(
+    query: str,
+    session_id: str,
+    decay_config: str = "linear",
+) -> ResearchState:
+    """
+    Run the full RECON pipeline for a query.
+    Returns the final state.
+    """
+    init_db()
+
+    graph = get_graph()
+
+    initial_state = _initial_state(query, session_id, decay_config)
 
     start = time.time()
     logger.info(f"RECON run started: '{query[:60]}'")

@@ -1,18 +1,32 @@
 import sqlite3
 import json
 import os
-from datetime import datetime
-from src.state import SessionContext, SessionUpdate, Claim
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from src.state import SessionContext, SessionUpdate
 
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "sessions.db")
 DB_PATH = os.environ.get("SESSION_DB_PATH", _DEFAULT_DB)
 
 
-def _get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+@contextmanager
+def _get_conn():
+    """Open a connection, commit on success, roll back on error, always close.
+
+    (A bare `with sqlite3.connect(...)` commits but never closes the handle.)
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -81,7 +95,7 @@ def log_verdict(
         retry_count:     Number of retries before this verdict
         session_id:      Session UUID (optional, for traceability)
     """
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
 
     # Serialise paper metadata — just what's needed for the leaderboard
     papers_data = []
@@ -200,7 +214,7 @@ def save_turn(session_id: str, update: SessionUpdate) -> None:
     Persist one completed turn (query + synthesized position + claims).
     Creates the session row if it doesn't exist.
     """
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
 
     claim_json = json.dumps([
         {
@@ -263,7 +277,7 @@ def export_session_md(session_id: str) -> str:
         return "# Session not found\n"
 
     lines = [
-        f"# RECON Research Session",
+        "# RECON Research Session",
         f"**Session ID:** `{session_id}`  ",
         f"**Started:** {session_row['created_at']}  ",
         f"**Turns:** {len(turns)}",

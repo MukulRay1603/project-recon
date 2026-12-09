@@ -1,0 +1,19 @@
+# Render Blueprint: free web service built from the Dockerfile.
+# In the Render dashboard: New > Blueprint > this repository. Render asks for
+# the secret values below (they are never stored in this file).
+services:
+  - type: web
+    name: recon
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: S2_API_KEY
+        sync: false
+      - key: OPENALEX_API_KEY
+        sync: false
+      - key: RECON_TRUST_PROXY
+        value: "1"

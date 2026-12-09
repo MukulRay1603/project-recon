@@ -9,6 +9,8 @@ build/
 
 # Environments
 .env
+.env.*
+!.env.example
 .venv
 venv/
 env/
@@ -27,6 +29,7 @@ data/cache/
 # RECON — eval outputs (large, reproducible)
 eval/results/*
 !eval/results/summary.csv
+!eval/results/README.md
 eval/survey_sources.json
 eval/survey_sources_summary.txt
 
@@ -40,7 +43,7 @@ Thumbs.db
 docs/*.png
 docs/*.json
 
-# Claude Code
+# Local editor and assistant settings
 .claude/
 
 # Secrets
@@ -55,3 +58,8 @@ CLEANUP_DONE_*.md
 *_VERIFICATION.md
 *_RECON.md
 ROTATION_CHECKLIST.md
+
+!eval/results/benchmark-*/
+eval/results/benchmark-*/*
+!eval/results/benchmark-*/*.csv
+!eval/results/benchmark-*/REPORT.md

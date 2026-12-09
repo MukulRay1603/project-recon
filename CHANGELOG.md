@@ -1,12 +1,39 @@
-# CHANGELOG — RECON v2 (Edge Reliability)
+# CHANGELOG: RECON
 
 ## [Unreleased]
 
-### Phase 2 — Edge Reliability Scoring + OpenAlex Augmentation
+### v2 (December 2026)
+- New web page (`web/`, plain HTML/CSS/JS) served by the API: streamed progress, verdict, cited answer with unmatched citations marked, papers with reliability labels, claims, per-step trace. Gradio is now optional.
+- Embeddings via fastembed (ONNX Runtime) by default; PyTorch and scikit-learn are no longer required. Semantic Scholar abstracts are embedded in one batch.
+- Docker image runs uvicorn on `$PORT`; `render.yaml` for a free Render deploy.
+- API rate limit behind a proxy uses the last X-Forwarded-For hop.
+- Version 1 is kept on the `legacy-v1` branch.
+
+### December 2026 audit (see docs/AUDIT_2026-12.md)
+- Ported the November branch work: counter-evidence retrieval, shared Semantic Scholar rate limiter with retries, parallel retrieval, LLM timeouts, streaming UI, unit tests, CI.
+- LLM provider is configurable (Groq, Ollama, OpenAI-compatible); default Groq model changed to openai/gpt-oss-120b because llama-3.3-70b-versatile was retired.
+- Input validation (length, session id, decay setting) and a bounded request queue.
+- Fixed: STALE explanation text, substring stopword removal in search queries, hardcoded year in reliability scoring, unclamped LLM coherence scores, unclosed SQLite connections, crash on corrupt cache files.
+- Dependency minimums raised past known advisories; CI adds pip-audit and gitleaks.
+- README rewritten to report only results backed by files in the repo; private planning notes removed from the tree.
+- Not re-measured: the 130-question benchmark (needs an LLM key).
+
+### December 2026, second pass
+- Retrieval works without API keys: OpenAlex (relevance and most-cited lists) for every sub-question, real similarity scores for OpenAlex papers, DOI de-duplication across sources, one Semantic Scholar attempt without a key, web search region fixed. Live median retrieval 36.5 s to 14.4 s (2 runs each).
+- Citation check of every answer against the papers the LLM was shown.
+- Pydantic validation of LLM JSON replies, item by item, with one retry.
+- Untrusted text fenced in `<data>` tags in every prompt.
+- Per-step time and token trace in state and the UI; graph compiled once per process.
+- `eval/benchmark.py`: stratified tuning/test split, offline threshold tuning, repeated runs, report with mean and range.
+- HTTP API (FastAPI) with rate limiting, Dockerfile, Docker build in CI.
+- Counter-evidence also searches OpenAlex; citation lookups for reliability run on 4 threads.
+- Review fixes: hyphenated terms kept in search queries, DOI de-duplication on retry, citation check handles `e.g.`, particles, lists and ranges, failed benchmark questions retried on resume, API rate limit counted after validation.
+
+### Phase 2: Edge Reliability Scoring + OpenAlex Augmentation
 - 2.1: Created src/openalex_utils.py
-  - `search_openalex(query, max_results=5)` — keyword search, returns Paper-compatible dicts
-  - `get_openalex_by_doi(doi)` — singleton DOI lookup for citation enrichment
-  - `get_citation_centrality(doi, citation_count)` — `min(1.0, log1p(count) / log1p(10000))`
+  - `search_openalex(query, max_results=5)`: keyword search, returns Paper-compatible dicts
+  - `get_openalex_by_doi(doi)`: singleton DOI lookup for citation enrichment
+  - `get_citation_centrality(doi, citation_count)`: `min(1.0, log1p(count) / log1p(10000))`
   - Abstract reconstruction from OpenAlex inverted index format
   - DOI URL stripping (`https://doi.org/` prefix removed)
   - API key auth via `OPENALEX_API_KEY` env var; graceful degradation without key
@@ -20,13 +47,13 @@
   - Searches top 2 sub-questions, max 3 results each
   - Deduplicates by DOI and paper_id before merging
   - OpenAlex papers get hybrid_score from semantic sim (0.3) + authority + recency
-- 2.4: Created src/reliability.py — three-signal paper reliability scorer
+- 2.4: Created src/reliability.py: three-signal paper reliability scorer
   - Signals: centrality (40%), recency (30%), coherence (30%)
   - Centrality: `min(1.0, log1p(citation_count) / log1p(10000))`
   - Recency: `max(0, 1 - (age_years / 10))`
-  - Coherence: batched LLM call (one call for all papers) — scores 0–1 relevance to query
+  - Coherence: batched LLM call (one call for all papers): scores 0–1 relevance to query
   - Dominant signal labels: FOUNDATIONAL / CURRENT / DECLINING / SUPERSEDED
-  - FOUNDATIONAL: `centrality >= 0.60 AND (coherence >= 0.65 OR coherence == 0.0)` — coherence passthrough for LLM-off case
+  - FOUNDATIONAL: `centrality >= 0.60 AND (coherence >= 0.65 OR coherence == 0.0)`: coherence passthrough for LLM-off case
   - Returns `{paper_id: ReliabilityScore}` dict
 - 2.5: Wired reliability scorer into critic.py
   - `score_papers()` called after high-score paper check
@@ -41,26 +68,26 @@
   - Trust summary included in `export_md` via `_build_export_md`
 - Warning fix: `_headers()` in openalex_utils.py downgraded from WARNING to DEBUG when API key absent (was spamming 14+ warnings per query during centrality scoring)
 - Eval results (recon_linear_v2_full, 130Q):
-  - Staleness (STALE verdict): 32.3% (42/130) — down from 52% v1; reliability-based threshold is more precise, fewer false-positive STALE calls
-  - Contradiction catch rate: 0% (retriever still returns adjacent-topic papers, not opposing-camp pairs — known gap, deferred)
-  - Position accuracy (MATCH): 44.6% (58/130) — unchanged vs v1 43.9%
+  - Staleness (STALE verdict): 32.3% (42/130): down from 52% v1; reliability-based threshold is more precise, fewer false-positive STALE calls
+  - Contradiction catch rate: 0% (retriever still returns adjacent-topic papers, not opposing-camp pairs: known gap, deferred)
+  - Position accuracy (MATCH): 44.6% (58/130): unchanged vs v1 43.9%
 
-### Phase 1 — Integrity + Critic Fix
+### Phase 1: Integrity + Critic Fix
 - 1.1: Archived patch_contradiction.py to eval/archived/ with README
-- 1.2: Fixed critic_node — STALE and CONTRADICTED checks now run in parallel
+- 1.2: Fixed critic_node: STALE and CONTRADICTED checks now run in parallel
   - Removed short-circuit: STALE no longer blocks CONTRADICTED
   - When both fire, CONTRADICTED wins (richer signal)
   - Removed **state spread from all return paths for consistency
   - All 5 return paths now have identical key shape
   - Added missing retry_count to FORCED_PASS path
 - 1.3: Ran full 130Q eval on v2 recon_linear
-  - Staleness catch rate: 48% (vs 52% v1 — within run-to-run variance, confirmed same methodology)
-  - Contradiction catch rate: 0% (root cause: retriever finds adjacent-topic papers, not opposing-camp pairs; gap filter also too coarse for ML field — 2yr filter blocks most recent paper pairs)
+  - Staleness catch rate: 48% (vs 52% v1: within run-to-run variance, confirmed same methodology)
+  - Contradiction catch rate: 0% (root cause: retriever finds adjacent-topic papers, not opposing-camp pairs; gap filter also too coarse for ML field: 2yr filter blocks most recent paper pairs)
   - Position accuracy (MATCH): 44.6% vs v1 43.9%
-  - Cat C has no ground truth in ground_truth.json — contradiction_caught is critic-behavior only
-  - Gap filter lowered to 1yr and tested on all 30 Cat C questions — reverted, no improvement (CONTRADICTED still 0/30); problem is in the retriever, not the filter
+  - Cat C has no ground truth in ground_truth.json: contradiction_caught is critic-behavior only
+  - Gap filter lowered to 1yr and tested on all 30 Cat C questions: reverted, no improvement (CONTRADICTED still 0/30); problem is in the retriever, not the filter
 
-### Phase 0 — Branch Setup
+### Phase 0: Branch Setup
 - Created v2-edge-reliability branch from main
 - Added CHANGELOG.md
 - v1 remains on main branch, deployed to HF Spaces

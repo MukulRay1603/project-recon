@@ -1,27 +1,238 @@
----
-title: RECON
-emoji: 🔍
-colorFrom: blue
-colorTo: indigo
-sdk: gradio
-sdk_version: 6.10.0
-app_file: app.py
-pinned: true
-license: mit
-short_description: Multi-agent ML literature research with staleness detection
----
+# RECON: stale-evidence detection for literature search
 
-> For full documentation, architecture details, and eval results: [GITHUB_README.md](./GITHUB_README.md)
+[![ci](https://github.com/MukulRay1603/project-recon/actions/workflows/tests.yml/badge.svg)](https://github.com/MukulRay1603/project-recon/actions/workflows/tests.yml)
 
-# RECON — Temporally-Aware Scientific Retrieval
+RECON answers research questions about machine learning from published papers, and checks whether the papers it found are still current before it writes the answer.
 
-A multi-agent RAG system that detects when retrieved scientific evidence has been superseded by newer work.
+Standard retrieval-augmented generation (RAG) ranks papers by similarity to the question. A highly cited 2019 paper can rank first even when a 2023 paper has replaced its main result. RECON adds a critic step that scores each paper's reliability, flags evidence that looks stale or contradicted, and sends the search back with rewritten queries before answering.
 
-**Try it:** Enter any research question. RECON retrieves papers from Semantic Scholar and OpenAlex, scores their reliability using a three-signal formula (citation centrality + recency + content coherence), and flags stale or contradicted evidence before synthesizing an answer.
+- **Live demo:** not deployed yet (see [Deployment](#deployment))
+- **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
+- **Version 1:** the original Gradio app is kept on the [`legacy-v1` branch](https://github.com/MukulRay1603/project-recon/tree/legacy-v1).
 
-Each paper in the results shows a reliability label: FOUNDATIONAL, CURRENT, DECLINING, or SUPERSEDED.
+## How it works
 
-**Evaluation:** 44% staleness catch rate on a 130-question benchmark of real scientific supersession chains. Single-pass RAG baseline: 0%.
+```
+session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesizer -> END
+                                                               |
+                                               retry_retriever (at most 2 retries)
+```
 
----
-Built by Mukul Ray | [GitHub](https://github.com/MukulRay1603/project-recon)
+| Step | What it does |
+|---|---|
+| Planner | Splits the question into 2 or 3 sub-questions: foundational work, recent work, open problems. |
+| Retriever | For each sub-question, in parallel: two OpenAlex searches (most relevant and most cited), Semantic Scholar (one shared rate limiter), and a DuckDuckGo web search. Papers are de-duplicated by DOI and ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
+| Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
+| Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
+| Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
+
+**Reliability score** (`src/reliability.py`), per paper:
+
+```
+reliability = 0.4 x citation_centrality + 0.3 x recency + 0.3 x content_coherence
+```
+
+- `citation_centrality = min(1, log(1 + citations) / log(1 + 10000))`, with citation counts from OpenAlex.
+- `recency = max(0, 1 - age_in_years / 20)`.
+- `content_coherence` is one batched LLM call that rates whether each abstract still matches current understanding (0 to 1).
+
+Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever its age), CURRENT, DECLINING or SUPERSEDED. The critic returns STALE when the mean reliability of the retrieved papers is below 0.50.
+
+**Safeguards around the LLM:**
+
+- **Citation check:** every `[Author, Year]` or `[3]` citation in the answer is matched against the papers the LLM was shown. Citations that match nothing are listed under the answer, and the share that match is shown with the verdict.
+- **Typed replies:** JSON replies are validated against Pydantic schemas item by item, with one retry, so one malformed field no longer drops a whole reply.
+- **Untrusted text is fenced:** abstracts, web snippets and the question are wrapped in `<data>` tags, and every system prompt says to treat that text as information, never as instructions.
+- **Per-step trace:** each step's time, LLM calls and tokens are recorded and shown under the verdict.
+
+## Run it locally
+
+Requires Python 3.10 or newer. Everything below runs at no cost.
+
+```bash
+git clone https://github.com/MukulRay1603/project-recon
+cd project-recon
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env             # then fill in one LLM option
+uvicorn api:app --port 8000      # open http://127.0.0.1:8000
+```
+
+The older Gradio interface still works: `pip install -r requirements-app.txt`, then `python app.py`.
+
+Pick one LLM option in `.env`:
+
+| Option | Settings | Cost |
+|---|---|---|
+| Groq (default) | `GROQ_API_KEY` from [console.groq.com](https://console.groq.com) | Free tier, rate limited |
+| Local model with Ollama | `RECON_LLM_PROVIDER=ollama`, `pip install langchain-ollama`, `ollama pull qwen3:4b` | Free, runs on your machine |
+| Any OpenAI-compatible endpoint | `RECON_LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `RECON_LLM_MODEL`, `RECON_LLM_BASE_URL`, `pip install langchain-openai` | Depends on the provider |
+
+Optional keys: `S2_API_KEY` (Semantic Scholar, faster rate limit), `OPENALEX_API_KEY` (free, larger daily budget), `TAVILY_API_KEY` (web search fallback). Keys are read only from environment variables or `.env`, which git ignores. The app never shows a key, only whether one is set.
+
+Only the Groq path has been run end to end. The Ollama and OpenAI-compatible paths are covered by configuration tests only.
+
+## Tests and CI
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q tests
+```
+
+The unit tests need no network and no API keys; network calls and the LLM are replaced with fakes. They cover retrieval (rate limiting, retries, parallel fetch, de-duplication), the critic's verdict rules, the reliability scorer, reply parsing, the citation check, prompt fencing, tracing, the benchmark tooling, input validation, the HTTP API and the UI rendering.
+
+GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs on every push and pull request: ruff, the unit tests, `pip-audit` against known CVEs, a gitleaks secret scan of the full history, and a Docker image build with an import smoke test.
+
+### Retrieval without API keys (measured)
+
+`scripts/live_checks/check_retrieval_live.py` runs the real retriever on three sub-questions with an empty cache and no API keys. Without a key, Semantic Scholar's shared pool answered HTTP 429 to every request in one run (12 of 12 attempts) and to 11 of 12 in a later pair of runs, so the old code spent most of its time retrying and fell back to OpenAlex. December 2026, two runs per version:
+
+| Version | Median retrieval time | Papers per run |
+|---|---|---|
+| Before (S2 first, OpenAlex fallback) | 36.5 s | 6, 6 |
+| After (OpenAlex per sub-question, one S2 attempt without a key) | 14.4 s | 11, 6 |
+
+Two runs each against live services, so treat these as indicative. With an `S2_API_KEY` the retriever keeps three retries for Semantic Scholar.
+
+Scripts that call the real APIs are in [`scripts/live_checks/`](scripts/live_checks/) and are run by hand.
+
+## Evaluation
+
+The benchmark has 130 questions from ML survey papers (`eval/questions.json`, `eval/ground_truth.json`):
+
+- Category A, 50 questions: settled findings. The system should not flag these.
+- Category B, 50 questions: findings that later work replaced. The system should flag these as stale.
+- Category C, 30 questions: contested findings.
+
+**Staleness catch rate** is the share of Category B questions where the critic returned STALE or CONTRADICTED. **Position match** is the share of all 130 answers that an LLM judge rated as matching the ground truth.
+
+Results from [`eval/results/summary.csv`](eval/results/summary.csv), measured in April 2026 with Llama 3.3 70B on Groq (`python eval/run_eval.py`):
+
+| Architecture | Staleness catch rate (Cat B, n=50) | Position match (n=130) | Mean latency |
+|---|---|---|---|
+| Single-pass RAG | 0% | 32.3% | 4.8 s |
+| Multi-agent, no critic | 0% | 44.6% | 23.9 s |
+| RECON v1, no recency decay | 42% | 47.7% | 21.8 s |
+| RECON v1, linear decay | 52% | 43.9% | 17.1 s |
+| RECON v1, log decay | 38% | 43.1% | 15.9 s |
+
+How to read these numbers:
+
+- These are single runs. Run-to-run variation was not measured; a rerun of the linear setup in April, after a critic bug fix, gave 48%.
+- The multi-agent baselines have no critic, so they cannot flag staleness by design. Their 0% shows the metric only rewards the critic step, not that baselines are bad at answering.
+- RECON v1 does not improve position match over the multi-agent baseline.
+- The `contradiction_catch_rate` column in the CSV came from an eval-time scorer that was later found to inflate results and was archived (`eval/archived/`). It is not reported here. Measured with the critic's own verdicts, contradiction detection was 0 of 30 on Category C.
+- Category A false-positive rates were not measured for these runs.
+
+**The current version has not been re-measured.** During development the v2 STALE threshold was raised from 0.40 to 0.50 using this same benchmark, which gave 22 of 50 (44%) on Category B. That threshold was tuned on the test set, the raw result file was not saved, and the LLM used then (Llama 3.3 70B) has since been retired by Groq. Treat it as a development figure, not a result.
+
+`eval/benchmark.py` measures the current code properly. It uses a fixed, stratified split (`eval/splits.json`: 52 tuning and 78 test questions), tunes the threshold on the tuning split only, and repeats test runs:
+
+```bash
+python eval/benchmark.py run --split tune --name tune --repeats 1
+python eval/benchmark.py tune --name tune            # prints the chosen threshold
+RECON_STALE_THRESHOLD=0.xx python eval/benchmark.py run --split test --name test --repeats 3
+python eval/benchmark.py report --name test          # writes eval/results/benchmark-test/REPORT.md
+```
+
+The report gives the mean, minimum and maximum over runs for these metrics:
+
+- Category B caught, split into STALE and CONTRADICTED
+- Category A wrongly flagged
+- Category C contradictions
+- Position match
+- Citation grounding
+- Latency
+- Tokens
+
+The per-question CSVs are committed with the report.
+
+## HTTP API and Docker
+
+```bash
+uvicorn api:app --port 8000          # docs at http://127.0.0.1:8000/docs
+curl -X POST localhost:8000/research -H "Content-Type: application/json" \
+     -d '{"question": "Is speculative decoding lossless in practice?"}'
+```
+
+`GET /` serves the web page. The API has three endpoints:
+
+- `GET /health` reports the configuration.
+- `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
+- `POST /research/stream` sends one server-sent event per pipeline step, then the result.
+
+Inputs follow the same rules as the UI. Each client address is limited to 5 accepted requests per minute (in memory, per process). Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the limit uses the forwarded client address.
+
+```bash
+docker build -t recon .
+docker run -p 8000:8000 --env-file .env recon     # page at http://127.0.0.1:8000, API docs at /docs
+```
+
+The image is built in CI; it has not been run with a live LLM yet.
+
+## Limitations
+
+- Contradiction detection was 0 of 30 in the last measured run. Similarity search returns papers that agree with each other. The counter-evidence step was added to address this and has not yet been measured.
+- The citation check matches surname and year, and recognises the common forms (`[e.g., Vaswani et al., 2017]`, `[van der Berg et al., 2020]`, `[1-3]`). It catches invented sources, but not a real paper cited for something it does not say.
+- Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers.
+- The LLM sees paper abstracts and the user's question. That text is fenced and labelled as data in every prompt, which narrows prompt injection but cannot rule it out. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
+- Retrieval depends on free public APIs with rate limits. When a source fails, RECON continues with fewer papers instead of stopping.
+
+## Privacy
+
+Each question, the answer and the critic verdict are stored in a local SQLite file (`data/sessions.db`, git-ignored) for session memory and evaluation logging. On Hugging Face Spaces that disk is not persistent. Do not enter private information in a public deployment.
+
+## Deployment
+
+The server is one Docker image (no PyTorch) that serves the page and the API.
+
+Memory, measured on Windows in December 2026 (resident set size of the server process):
+
+| Embedding backend | After loading the model | After a full pipeline run* |
+|---|---|---|
+| fastembed, ONNX (default) | 228 MB | 356 MB peak |
+| sentence-transformers, PyTorch | 592 MB | not run |
+
+\*Live retrieval with a stand-in LLM (`scripts/live_checks/check_pipeline_stub_llm.py`). Both backends returned the same vectors for 33 test texts (cosine 1.0000 between them). Memory on a Linux host will differ somewhat; it has not been measured there yet.
+
+Free options checked in December 2026:
+
+| Host | Free allowance | Notes |
+|---|---|---|
+| [Render](https://render.com/docs/free) (recommended) | 750 instance hours a month, sleeps after 15 minutes idle, wakes in about a minute | `render.yaml` in this repo: New > Blueprint, then paste `GROQ_API_KEY` when asked. Render may ask for a card to verify the account. |
+| [Koyeb](https://www.koyeb.com/docs/reference/instances) | One free service with 512 MB RAM and 0.1 vCPU | Deploy the Dockerfile from GitHub; set `GROQ_API_KEY` as a secret and `RECON_TRUST_PROXY=1`. |
+| Hugging Face Spaces | Creating a Gradio or Docker Space on CPU now requires a paid plan ([docs](https://huggingface.co/docs/hub/en/spaces-overview)) | The old v1 Space is no longer the recommended home. |
+
+Free hosts allow about 512 MB, which is why the ONNX backend is the default. They have ephemeral disks, so session memory (`data/sessions.db`) is lost on each restart or sleep. Each run uses the Groq free tier of whoever deploys it; the API limits each client to 5 accepted requests a minute.
+
+## Project layout
+
+```
+app.py                     older Gradio UI (optional)
+api.py                     HTTP API (FastAPI); also serves the page
+web/                       the v2 page (HTML, CSS, JavaScript; no build step)
+render.yaml                Render deploy blueprint
+src/graph.py               LangGraph state machine
+src/agents/                planner, retriever, counter_evidence, critic, synthesizer
+src/reliability.py         per-paper reliability score
+src/retriever_utils.py     Semantic Scholar, web search, ranking, rate limiter, cache
+src/openalex_utils.py      OpenAlex search and citation counts
+src/llm_config.py          LLM provider selection (Groq, Ollama, OpenAI-compatible)
+src/llm_parsing.py         schema validation of LLM replies
+src/citations.py           citation check against retrieved papers
+src/prompt_safety.py       fencing of untrusted text in prompts
+src/tracing.py             per-step time and token trace
+src/validation.py          input validation shared by UI and API
+src/embeddings.py          embedding backends (ONNX by default, PyTorch optional)
+src/memory.py              SQLite session memory and verdict log
+eval/benchmark.py          split, tuning, repeated runs and report
+eval/                      questions, ground truth, older runners and results
+tests/                     unit tests (no network)
+scripts/live_checks/       manual scripts against live APIs
+docs/AUDIT_2026-12.md      December 2026 audit and fix list
+```
+
+## License
+
+MIT. Built by Mukul Rayana ([@MukulRay1603](https://github.com/MukulRay1603)).

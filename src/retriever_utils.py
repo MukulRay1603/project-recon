@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 import math
 import hashlib
@@ -8,9 +9,8 @@ from datetime import datetime
 from typing import Optional
 
 from dotenv import load_dotenv
-from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity
-import numpy as np
+# The embedding model is loaded lazily (src/embeddings.py), so importing
+# this module in unit tests or CI loads no model.
 
 from src.state import Paper, WebResult
 
@@ -21,13 +21,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Embedding model — loaded once at module level (CPU, fast)
 # ---------------------------------------------------------------------------
-_embedder: Optional[SentenceTransformer] = None
+def get_embedder():
+    # Kept here so callers and tests can patch retriever_utils.get_embedder.
+    from src.embeddings import get_embedder as _get
 
-def get_embedder() -> SentenceTransformer:
-    global _embedder
-    if _embedder is None:
-        _embedder = SentenceTransformer("all-MiniLM-L6-v2")
-    return _embedder
+    return _get()
 
 
 # ---------------------------------------------------------------------------
@@ -40,19 +38,27 @@ _CACHE_DIR = os.environ.get(
 os.makedirs(_CACHE_DIR, exist_ok=True)
 
 def _cache_key(text: str) -> str:
-    return hashlib.md5(text.encode()).hexdigest()
+    # Cache file name only, not a security use of MD5.
+    return hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 def _cache_get(key: str) -> Optional[list]:
     path = os.path.join(_CACHE_DIR, f"{key}.json")
     if os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            # A corrupt cache entry should cost one refetch, not crash the run.
+            logger.warning(f"Ignoring unreadable cache file {path}: {e}")
     return None
 
 def _cache_set(key: str, data: list) -> None:
     path = os.path.join(_CACHE_DIR, f"{key}.json")
-    with open(path, "w") as f:
+    # Write-then-rename so a parallel reader never sees a half-written file.
+    tmp = f"{path}.{os.getpid()}.{id(data)}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
+    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +108,96 @@ def hybrid_score(
 
 
 # ---------------------------------------------------------------------------
+# Semantic Scholar rate limiting + retry
+# ---------------------------------------------------------------------------
+
+
+class RateLimiter:
+    """Process-wide minimum spacing between request *starts*.
+
+    Replaces the old fixed `time.sleep(3)` before every S2 call. The point is
+    that the spacing is shared across threads: when sub-questions are
+    retrieved in parallel, S2 requests still leave at most one per
+    `min_interval` seconds, while embedding, web search and OpenAlex work
+    overlap with the wait.
+    """
+
+    def __init__(self, min_interval: float, clock=time.monotonic, sleep=time.sleep):
+        self.min_interval = min_interval
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._next_allowed = 0.0
+
+    def wait(self) -> float:
+        """Block until this caller's slot; return the reserved start time."""
+        with self._lock:
+            now = self._clock()
+            start = max(now, self._next_allowed)
+            self._next_allowed = start + self.min_interval
+        delay = start - now
+        if delay > 0:
+            self._sleep(delay)
+        return start
+
+
+def _default_s2_interval() -> float:
+    # S2 with an API key: 1 request/second. Without a key requests share a
+    # public pool, so keep the old conservative 3s spacing.
+    override = os.getenv("S2_MIN_INTERVAL")
+    if override:
+        return float(override)
+    return 1.05 if os.getenv("S2_API_KEY") else 3.0
+
+
+S2_RATE_LIMITER = RateLimiter(_default_s2_interval())
+S2_TIMEOUT = float(os.getenv("S2_TIMEOUT", "15"))
+# Without a key the shared public pool is often saturated: in one live run
+# all 12 attempts got 429, in a later pair of runs 11 of 12, and retries
+# only added time. So
+# without a key S2 gets a single attempt; OpenAlex carries retrieval.
+# With a key, keep the longer retry budget.
+S2_MAX_RETRIES = int(os.getenv("S2_MAX_RETRIES", "3" if os.getenv("S2_API_KEY") else "0"))
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+def _get_with_retry(url, *, headers, params, timeout=S2_TIMEOUT,
+                    max_retries=S2_MAX_RETRIES, limiter=None, sleep=time.sleep, session=None):
+    """GET with rate limiting, timeout and exponential backoff on 429/5xx and
+    network errors. Honors Retry-After when present. Returns parsed JSON or
+    None after the last attempt fails (callers treat None as "no results")."""
+    import requests
+
+    limiter = limiter or S2_RATE_LIMITER
+    http = session or requests
+    for attempt in range(max_retries + 1):
+        limiter.wait()
+        try:
+            resp = http.get(url, headers=headers, params=params, timeout=timeout)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            logger.warning(f"S2 network error (attempt {attempt + 1}): {e}")
+            resp = None
+        if resp is not None:
+            if resp.status_code == 200:
+                return resp.json()
+            if resp.status_code not in RETRYABLE_STATUS:
+                logger.warning(f"S2 returned {resp.status_code}, not retrying")
+                return None
+            logger.warning(f"S2 returned {resp.status_code} (attempt {attempt + 1})")
+        if attempt == max_retries:
+            break
+        backoff = 2.0 ** attempt
+        retry_after = resp.headers.get("Retry-After") if resp is not None else None
+        if retry_after:
+            try:
+                backoff = max(backoff, float(retry_after))
+            except ValueError:
+                pass
+        sleep(min(backoff, 30.0))
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Semantic Scholar search
 # ---------------------------------------------------------------------------
 def search_semantic_scholar(
@@ -121,8 +217,6 @@ def search_semantic_scholar(
             logger.info(f"S2 cache hit: {query[:50]}")
             return [Paper(**p) for p in cached]
 
-    import requests
-
     s2_key = os.getenv("S2_API_KEY")
     headers = {"x-api-key": s2_key} if s2_key else {}
 
@@ -132,35 +226,29 @@ def search_semantic_scholar(
         "fields": "title,abstract,year,citationCount,authors,references,paperId,externalIds",
     }
 
-    time.sleep(3)  # rate limit guard
-
-    try:
-        response = requests.get(
-            "https://api.semanticscholar.org/graph/v1/paper/search",
-            headers=headers,
-            params=params,
-            timeout=15,
-        )
-        response.raise_for_status()
-        data = response.json()
-    except Exception as e:
-        logger.warning(f"S2 search failed for '{query}': {e}")
+    data = _get_with_retry(
+        "https://api.semanticscholar.org/graph/v1/paper/search",
+        headers=headers,
+        params=params,
+    )
+    if data is None:
+        logger.warning(f"S2 search failed for '{query}' after retries")
         return []
 
     raw_papers = data.get("data", [])
     if not raw_papers:
         return []
 
+    from src.embeddings import cosine_to_query
+
     embedder = get_embedder()
-    query_vec = embedder.encode([query])
+    texts = [r.get("abstract") or r.get("title") or "No abstract available" for r in raw_papers]
+    vecs = embedder.encode([query] + texts)  # one batch instead of one call per paper
+    sims = cosine_to_query(vecs[0], vecs[1:])
 
     papers = []
-    for r in raw_papers:
-        abstract = r.get("abstract") or ""
-        if not abstract:
-            abstract = r.get("title") or "No abstract available"
-        abstract_vec = embedder.encode([abstract])
-        sim = float(cosine_similarity(query_vec, abstract_vec)[0][0])
+    for r, abstract, sim in zip(raw_papers, texts, sims):
+        sim = float(sim)
 
         year = r.get("year") or 0
         citations = r.get("citationCount") or 0
@@ -190,6 +278,40 @@ def search_semantic_scholar(
     if use_cache:
         _cache_set(cache_key, [p.__dict__ for p in papers])
 
+    return papers
+
+
+def openalex_to_papers(query: str, results: list[dict], decay_config: str = "linear") -> list[Paper]:
+    """Turn OpenAlex search results into ranked Paper objects.
+
+    Uses the same hybrid score as Semantic Scholar results, including real
+    query-abstract similarity (the earlier code gave every OpenAlex paper a
+    fixed similarity of 0.3). Results without a title or year are dropped.
+    """
+    rows = [r for r in results or [] if r.get("title") and r.get("year")]
+    if not rows:
+        return []
+    from src.embeddings import cosine_to_query
+
+    embedder = get_embedder()
+    texts = [r.get("abstract") or r["title"] for r in rows]
+    vecs = embedder.encode([query] + texts)
+    sims = cosine_to_query(vecs[0], vecs[1:])
+    papers = []
+    for r, sim in zip(rows, sims):
+        papers.append(Paper(
+            title=r["title"],
+            abstract=r.get("abstract") or "",
+            year=int(r["year"]),
+            citation_count=int(r.get("citation_count") or 0),
+            paper_id=r.get("paper_id") or "",
+            authors=[a.strip() for a in (r.get("authors") or "").split(",") if a.strip()],
+            references=[],
+            doi=r.get("doi") or "",
+            hybrid_score=hybrid_score(float(sim), int(r["year"]), int(r.get("citation_count") or 0), decay_config),
+            source="openalex",
+        ))
+    papers.sort(key=lambda p: p.hybrid_score, reverse=True)
     return papers
 
 
@@ -234,8 +356,9 @@ def _ddg_search(query: str, limit: int) -> list[WebResult]:
             raw = list(ddgs.text(
                 search_query,
                 max_results=limit,
-                region="wt-wt",      # worldwide — avoids regional override
-                safesearch="off",
+                # "wt-wt" made ddgs query a non-existent wt.wikipedia.org host.
+                region="us-en",
+                safesearch="moderate",
             ))
         results = []
         for r in raw:

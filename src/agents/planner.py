@@ -1,9 +1,10 @@
 import logging
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, SessionContext
+from src.prompt_safety import DATA_RULE, data
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -11,12 +12,12 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # LLM — shared across agents, lazy init
 # ---------------------------------------------------------------------------
-_llm: ChatGroq | None = None
+_llm = None
 
-def get_llm() -> ChatGroq:
+def get_llm():
     global _llm
     if _llm is None:
-        _llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.2)
+        _llm = get_chat_model(temperature=0.2)
     return _llm
 
 
@@ -40,7 +41,8 @@ Rules:
 Example output:
 1. What are the foundational methods for KV cache compression in transformers?
 2. What are the most effective KV cache compression techniques published in 2023-2024?
-3. What are the open challenges and contested approaches in KV cache compression?"""
+3. What are the open challenges and contested approaches in KV cache compression?
+""" + DATA_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +62,7 @@ def planner_node(state: ResearchState) -> ResearchState:
         prior = "\n".join(f"- {q}" for q in session_ctx.prior_queries[-3:])
         context_block = f"\n\nAlready answered in this session:\n{prior}\nDo not repeat these."
 
-    user_prompt = f"Research query: {query}{context_block}"
+    user_prompt = f"Research query: {data(query, 1000)}{context_block}"
 
     logger.info(f"Planner decomposing: {query[:60]}")
 

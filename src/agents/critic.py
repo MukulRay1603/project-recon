@@ -1,25 +1,26 @@
 import logging
-import json
-import re
+import os
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from src.llm_parsing import ContradictionVerdict, invoke_parsed, parse_object, parse_string_array
 from src.state import ResearchState, Paper, Verdict
-from src.reliability import score_papers, ReliabilityScore
+from src.reliability import score_papers
+from src.prompt_safety import DATA_RULE, data
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
 CURRENT_YEAR = datetime.now().year
-_llm: ChatGroq | None = None
+_llm = None
 
 
-def get_llm() -> ChatGroq:
+def get_llm():
     global _llm
     if _llm is None:
-        _llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.1)
+        _llm = get_chat_model(temperature=0.1)
     return _llm
 
 
@@ -35,7 +36,8 @@ Output ONLY a JSON object:
 {"contradicts": true/false, "reason": "one sentence explanation"}
 
 Be strict — only mark contradicts=true if there is a clear, explicit disagreement on a specific technical claim.
-Do not mark contradicts=true just because papers propose different methods."""
+Do not mark contradicts=true just because papers propose different methods.
+""" + DATA_RULE
 
 REWRITE_SYSTEM = """You are rewriting research sub-questions to improve search results.
 
@@ -49,6 +51,10 @@ No preamble."""
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _invoke_text(messages) -> str:
+    return get_llm().invoke(messages).content.strip()
+
+
 def _mean_age_months(papers: list[Paper]) -> float:
     """Returns mean age of papers in months."""
     ages = [(CURRENT_YEAR - p.year) * 12 for p in papers if p.year and p.year > 0]
@@ -60,24 +66,23 @@ def _check_contradiction(paper_a: Paper, paper_b: Paper) -> tuple[bool, str]:
     if not paper_a.abstract or not paper_b.abstract:
         return False, "Missing abstract"
 
-    prompt = f"""Paper A ({paper_a.year}): {paper_a.title}
-Abstract: {paper_a.abstract[:400]}
+    prompt = f"""Paper A ({paper_a.year}): {data(paper_a.title, 300)}
+Abstract: {data(paper_a.abstract, 400)}
 
-Paper B ({paper_b.year}): {paper_b.title}
-Abstract: {paper_b.abstract[:400]}
+Paper B ({paper_b.year}): {data(paper_b.title, 300)}
+Abstract: {data(paper_b.abstract, 400)}
 
 Does paper B explicitly contradict or supersede paper A?"""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=CONTRADICTION_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if match:
-            data = json.loads(match.group())
-            return bool(data.get("contradicts", False)), data.get("reason", "")
+        verdict = invoke_parsed(
+            _invoke_text,
+            [SystemMessage(content=CONTRADICTION_SYSTEM), HumanMessage(content=prompt)],
+            lambda raw: parse_object(raw, ContradictionVerdict),
+            schema="ContradictionVerdict",
+        )
+        if verdict:
+            return verdict.contradicts, verdict.reason
     except Exception as e:
         logger.warning(f"Contradiction check failed: {e}")
 
@@ -104,6 +109,52 @@ def _detect_contradictions(papers: list[Paper]) -> list[tuple[str, str, str]]:
     return contradictions
 
 
+# STALE fires when the mean edge-reliability score of the retrieved papers is
+# below this value. It was tuned on the same 130-question benchmark it is
+# reported on (0.40 -> 0.50), so treat benchmark recall as optimistic.
+STALE_RELIABILITY_THRESHOLD = 0.50
+
+
+def stale_threshold() -> float:
+    """RECON_STALE_THRESHOLD overrides the default (used by eval/benchmark.py tune)."""
+    try:
+        return float(os.environ.get("RECON_STALE_THRESHOLD", STALE_RELIABILITY_THRESHOLD))
+    except ValueError:
+        return STALE_RELIABILITY_THRESHOLD
+# Used only when reliability scoring fails entirely (v1 behaviour).
+STALE_AGE_MONTHS_FALLBACK = 24
+
+
+# How many supporting / opposing papers to pair in the counter-evidence check.
+# 2 x 2 = at most 4 extra LLM calls per critic pass.
+COUNTER_TOP_SUPPORTING = 2
+COUNTER_TOP_OPPOSING = 2
+
+
+def _detect_counter_contradictions(
+    papers: list[Paper], opposing: list[Paper]
+) -> list[tuple[str, str, str]]:
+    """Pair the top supporting papers with the top papers from the
+    counter-evidence search. Unlike _detect_contradictions there is no 2-year
+    gap requirement: a critique can appear the same year as the paper it
+    critiques. We only require the opposing paper not to be *older*, since
+    the question asked of the LLM is "does B refute or supersede A?"."""
+    contradictions = []
+    for supporting in papers[:COUNTER_TOP_SUPPORTING]:
+        for opp in opposing[:COUNTER_TOP_OPPOSING]:
+            if (opp.year or 0) < (supporting.year or 0):
+                continue
+            if opp.paper_id and opp.paper_id == supporting.paper_id:
+                continue
+            contradicts, reason = _check_contradiction(supporting, opp)
+            if contradicts:
+                contradictions.append((supporting.title, opp.title, reason))
+                logger.info(
+                    f"Counter-evidence contradiction: '{supporting.title[:40]}' vs '{opp.title[:40]}'"
+                )
+    return contradictions
+
+
 def _rewrite_questions(sub_questions: list[str], strategy: str) -> list[str]:
     """Rewrite sub-questions using LLM based on strategy."""
     if not sub_questions:
@@ -126,15 +177,14 @@ Original questions:
 Output 2 improved search queries as a JSON array."""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=REWRITE_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            questions = json.loads(match.group())
-            return [q for q in questions if isinstance(q, str)][:2]
+        questions = invoke_parsed(
+            _invoke_text,
+            [SystemMessage(content=REWRITE_SYSTEM), HumanMessage(content=prompt)],
+            parse_string_array,
+            schema="StringArray",
+        )
+        if questions:
+            return questions[:2]
     except Exception as e:
         logger.warning(f"Question rewrite failed: {e}")
 
@@ -177,6 +227,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "retry_count": retry_count + 1,
             "calibration_bin": Verdict.INSUFFICIENT,
             "paper_reliability_scores": {},
+            "reliability_history": list(state.get("reliability_history") or []) + [None],
         }
 
     # INSUFFICIENT — scores too low
@@ -191,6 +242,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "retry_count": retry_count + 1,
             "calibration_bin": Verdict.INSUFFICIENT,
             "paper_reliability_scores": {},
+            "reliability_history": list(state.get("reliability_history") or []) + [None],
         }
 
     # --- Phase 2.4: Compute edge reliability scores for all papers ---
@@ -208,19 +260,37 @@ def critic_node(state: ResearchState) -> ResearchState:
     # v2: STALE = low reliability across retrieved papers (not just mean age)
     if reliability_scores:
         mean_reliability = sum(rs.score for rs in reliability_scores.values()) / len(reliability_scores)
-        is_stale = mean_reliability < 0.50
+        is_stale = mean_reliability < stale_threshold()
+        stale_reason = (f"mean reliability {mean_reliability:.2f} < {stale_threshold():.2f} "
+                        f"threshold, mean age {mean_age:.0f} months")
     else:
+        mean_reliability = None
         # fallback to v1 age threshold if scorer failed
-        is_stale = mean_age > 24
+        is_stale = mean_age > STALE_AGE_MONTHS_FALLBACK
+        stale_reason = (f"reliability scores unavailable; mean age {mean_age:.0f} months > "
+                        f"{STALE_AGE_MONTHS_FALLBACK} month fallback threshold")
+
+    # Mean reliability of each critic pass, so the threshold can be tuned
+    # offline on recorded runs (eval/benchmark.py tune).
+    history = list(state.get("reliability_history") or []) + [
+        round(mean_reliability, 4) if mean_reliability is not None else None]
 
     contradictions = _detect_contradictions(papers)
+    # v2.1: also check against papers found by the counter-evidence search.
+    # Same LLM check, same verdict rule; only the candidate pairs are new.
+    opposing = state.get("opposing_papers") or []
+    if opposing:
+        already = {(c[0], c[1]) for c in contradictions}
+        for c in _detect_counter_contradictions(papers, opposing):
+            if (c[0], c[1]) not in already:
+                contradictions.append(c)
     is_contradicted = len(contradictions) > 0
 
     # --- Combine signals: CONTRADICTED wins when both fire ---
     if is_contradicted and is_stale:
         verdict = Verdict.CONTRADICTED
         contradiction_details = "; ".join(f"'{c[0]}' vs '{c[1]}': {c[2]}" for c in contradictions)
-        notes = f"CONTRADICTED (also stale, mean age {mean_age:.0f} months). Contradictions found: {contradiction_details}"
+        notes = f"CONTRADICTED (also stale: {stale_reason}). Contradictions found: {contradiction_details}"
         strategy = "probe_contradiction"
     elif is_contradicted:
         verdict = Verdict.CONTRADICTED
@@ -229,7 +299,7 @@ def critic_node(state: ResearchState) -> ResearchState:
         strategy = "probe_contradiction"
     elif is_stale:
         verdict = Verdict.STALE
-        notes = f"Evidence is stale (mean age {mean_age:.0f} months > 24 month threshold)"
+        notes = f"Evidence is stale ({stale_reason})"
         strategy = "recent"
     else:
         # PASS — all checks clear
@@ -240,6 +310,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "rewritten_questions": [],
             "calibration_bin": Verdict.PASS,
             "paper_reliability_scores": {pid: rs.__dict__ for pid, rs in reliability_scores.items()},
+            "reliability_history": history,
         }
 
     # --- Non-PASS path: rewrite questions and return ---
@@ -252,4 +323,5 @@ def critic_node(state: ResearchState) -> ResearchState:
         "retry_count": retry_count + 1,
         "calibration_bin": verdict,
         "paper_reliability_scores": {pid: rs.__dict__ for pid, rs in reliability_scores.items()},
+        "reliability_history": history,
     }

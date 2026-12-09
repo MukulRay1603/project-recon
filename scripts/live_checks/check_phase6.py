@@ -1,8 +1,9 @@
-import sys, logging
+import sys
+import logging
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
 
-from src.state import ResearchState, Verdict
+from src.state import ResearchState
 from src.agents.planner import planner_node
 from src.agents.retriever import retriever_node
 from src.agents.critic import critic_node
@@ -47,14 +48,14 @@ if state['retrieved_papers']:
 print("\nStep 3: Critic...")
 state = critic_node(state)
 
-print(f"\n--- Critic Results ---")
+print("\n--- Critic Results ---")
 print(f"  Verdict:         {state['critic_verdict']}")
 print(f"  Notes:           {state['critic_notes']}")
 print(f"  Calibration bin: {state['calibration_bin']}")
 print(f"  Retry count:     {state['retry_count']}")
 
 if state['rewritten_questions']:
-    print(f"  Rewritten questions:")
+    print("  Rewritten questions:")
     for q in state['rewritten_questions']:
         print(f"    - {q}")
 
