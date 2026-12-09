@@ -12,9 +12,6 @@ Rate limits (free tier, April 2026):
 """
 
 import os
-import time
-import hashlib
-import json
 import logging
 import requests
 from typing import Optional

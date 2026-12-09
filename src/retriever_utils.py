@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 import math
 import hashlib
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 # Embedding model — loaded once at module level (CPU, fast)
 # ---------------------------------------------------------------------------
 _embedder = None
-_embedder_lock = __import__("threading").Lock()
+_embedder_lock = threading.Lock()
 
 def get_embedder():
     global _embedder
@@ -116,7 +117,6 @@ def hybrid_score(
 # ---------------------------------------------------------------------------
 # Semantic Scholar rate limiting + retry
 # ---------------------------------------------------------------------------
-import threading
 
 
 class RateLimiter:

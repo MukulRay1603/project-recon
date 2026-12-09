@@ -1,4 +1,5 @@
-import sys, logging
+import sys
+import logging
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
 
@@ -17,7 +18,7 @@ result = run_recon(
     decay_config="linear",
 )
 
-print(f"=== Pipeline Results ===")
+print("=== Pipeline Results ===")
 print(f"  Verdict:        {result['critic_verdict']}")
 print(f"  Calibration:    {result['calibration_bin']}")
 print(f"  Papers used:    {len(result['retrieved_papers'])}")
@@ -25,15 +26,15 @@ print(f"  Claims:         {len(result['claim_confidences'])}")
 print(f"  Latency:        {result['latency_ms']:.0f}ms")
 print(f"  Retry count:    {result['retry_count']}")
 
-print(f"\n=== Position preview ===")
+print("\n=== Position preview ===")
 print(result['synthesized_position'][:600])
 
-print(f"\n=== Claims ===")
+print("\n=== Claims ===")
 for c in result['claim_confidences']:
     flag = " ⚠️" if c.flagged else ""
     print(f"  [{c.confidence.upper()}] {c.text[:65]}{flag}")
 
-print(f"\n=== Multi-turn test ===")
+print("\n=== Multi-turn test ===")
 print("Running second query in same session...")
 result2 = run_recon(
     query="What are the limitations of speculative decoding?",

@@ -1,4 +1,5 @@
-import sys, logging
+import sys
+import logging
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
 

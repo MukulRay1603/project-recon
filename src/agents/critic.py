@@ -7,7 +7,7 @@ from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Verdict
-from src.reliability import score_papers, ReliabilityScore
+from src.reliability import score_papers
 
 load_dotenv()
 logger = logging.getLogger(__name__)

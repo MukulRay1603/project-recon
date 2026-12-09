@@ -1,12 +1,14 @@
-import sys, logging
+import sys
+import logging
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
 
-import requests, os
+import requests
+import os
 from dotenv import load_dotenv
 load_dotenv()
 
-from src.state import ResearchState, SessionContext
+from src.state import ResearchState
 from src.agents.planner import planner_node
 from src.agents.retriever import retriever_node
 from src.memory import init_db
@@ -91,18 +93,18 @@ for p in papers:
 print("\nStep 2: Running full retriever agent...")
 state = retriever_node(state)
 
-print(f"\n--- Final Results ---")
+print("\n--- Final Results ---")
 print(f"  Papers retrieved: {len(state['retrieved_papers'])}")
 print(f"  Web results:      {len(state['web_results'])}")
 print(f"  Citation edges:   {sum(len(v) for v in state['citation_graph'].values())}")
 
 if state['retrieved_papers']:
-    print(f"\n  Top 3 papers by hybrid score:")
+    print("\n  Top 3 papers by hybrid score:")
     for p in state['retrieved_papers'][:3]:
         print(f"    [{p.hybrid_score:.3f}] {p.title[:65]} ({p.year})")
 
 if state['web_results']:
-    print(f"\n  Sample web results:")
+    print("\n  Sample web results:")
     for r in state['web_results'][:3]:
         print(f"    [{r.source}] {r.title[:65]}")
 

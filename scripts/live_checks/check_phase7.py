@@ -1,4 +1,5 @@
-import sys, logging
+import sys
+import logging
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
 
@@ -48,26 +49,26 @@ print(f"  Verdict: {state['critic_verdict']}")
 print("Step 4: Synthesizer (takes ~15s)...")
 state = synthesizer_node(state)
 
-print(f"\n--- Synthesizer Results ---")
+print("\n--- Synthesizer Results ---")
 print(f"  Position length: {len(state['synthesized_position'])} chars")
 print(f"  Claims extracted: {len(state['claim_confidences'])}")
 print(f"  Export MD length: {len(state['export_md'])} chars")
 
-print(f"\n--- Position preview (first 500 chars) ---")
+print("\n--- Position preview (first 500 chars) ---")
 print(state['synthesized_position'][:500])
 
-print(f"\n--- Claims ---")
+print("\n--- Claims ---")
 for c in state['claim_confidences']:
     flag = " ⚠️" if c.flagged else ""
     print(f"  [{c.confidence.upper()}] {c.text[:70]}{flag}")
     print(f"    Source: {c.source_title[:50]} ({c.source_year})")
 
-print(f"\n--- Session check ---")
+print("\n--- Session check ---")
 session_ctx = load_session("test-session-007")
 print(f"  Prior positions in DB: {len(session_ctx.prior_positions)}")
 print(f"  Prior queries in DB: {len(session_ctx.prior_queries)}")
 
-print(f"\n--- Export MD preview ---")
+print("\n--- Export MD preview ---")
 print(state['export_md'][:300])
 
 print("\n✅ Phase 7 complete")

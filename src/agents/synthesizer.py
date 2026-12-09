@@ -342,18 +342,18 @@ def _build_export_md(
 ) -> str:
     """Build the full session markdown export."""
     lines = [
-        f"# RECON Research Note",
-        f"",
+        "# RECON Research Note",
+        "",
         f"**Query:** {query}",
         f"**Verdict:** {state.get('critic_verdict', 'N/A')}",
         f"**Papers used:** {len(state.get('retrieved_papers') or [])}",
-        f"",
-        f"---",
-        f"",
-        f"## Position",
-        f"",
+        "",
+        "---",
+        "",
+        "## Position",
+        "",
         position,
-        f"",
+        "",
     ]
 
     if summary:

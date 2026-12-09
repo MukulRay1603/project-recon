@@ -3,7 +3,7 @@ import json
 import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from src.state import SessionContext, SessionUpdate, Claim
+from src.state import SessionContext, SessionUpdate
 
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "sessions.db")
@@ -277,7 +277,7 @@ def export_session_md(session_id: str) -> str:
         return "# Session not found\n"
 
     lines = [
-        f"# RECON Research Session",
+        "# RECON Research Session",
         f"**Session ID:** `{session_id}`  ",
         f"**Started:** {session_row['created_at']}  ",
         f"**Turns:** {len(turns)}",

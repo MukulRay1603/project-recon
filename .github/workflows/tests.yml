@@ -20,7 +20,7 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - name: Lint (ruff, error rules)
-        run: ruff check --isolated --select E4,E7,E9,F app.py src tests scripts
+        run: ruff check app.py src tests scripts
       # Unit tests only: no network and no API keys. Scripts in
       # scripts/live_checks/ hit live APIs and are run by hand.
       - name: Unit tests

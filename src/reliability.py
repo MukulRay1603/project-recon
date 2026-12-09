@@ -22,7 +22,6 @@ Dominant signal labels (for explainability in synthesizer output):
   SUPERSEDED:   reliability < 0.35
 """
 
-import math
 import logging
 from dataclasses import dataclass
 from typing import Optional
