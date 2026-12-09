@@ -1,16 +1,3 @@
----
-title: RECON
-emoji: 🔍
-colorFrom: blue
-colorTo: indigo
-sdk: gradio
-sdk_version: 6.16.0
-app_file: app.py
-pinned: true
-license: mit
-short_description: Multi-agent ML literature research with staleness detection
----
-
 # RECON: stale-evidence detection for literature search
 
 [![ci](https://github.com/MukulRay1603/project-recon/actions/workflows/tests.yml/badge.svg)](https://github.com/MukulRay1603/project-recon/actions/workflows/tests.yml)
@@ -19,8 +6,9 @@ RECON answers research questions about machine learning from published papers, a
 
 Standard retrieval-augmented generation (RAG) ranks papers by similarity to the question. A highly cited 2019 paper can rank first even when a 2023 paper has replaced its main result. RECON adds a critic step that scores each paper's reliability, flags evidence that looks stale or contradicted, and sends the search back with rewritten queries before answering.
 
-- **Live demo:** [huggingface.co/spaces/MukulRay/recon](https://huggingface.co/spaces/MukulRay/recon) (see [Deployment status](#deployment-status))
-- **Stack:** Python, LangGraph, Groq or a local Ollama model, Semantic Scholar, OpenAlex, sentence-transformers, SQLite, Gradio
+- **Live demo:** not deployed yet (see [Deployment](#deployment))
+- **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
+- **Version 1:** the original Gradio app is kept on the [`legacy-v1` branch](https://github.com/MukulRay1603/project-recon/tree/legacy-v1).
 
 ## How it works
 
@@ -66,10 +54,12 @@ git clone https://github.com/MukulRay1603/project-recon
 cd project-recon
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements-app.txt
+pip install -r requirements.txt
 cp .env.example .env             # then fill in one LLM option
-python app.py                    # opens http://127.0.0.1:7860
+uvicorn api:app --port 8000      # open http://127.0.0.1:8000
 ```
+
+The older Gradio interface still works: `pip install -r requirements-app.txt`, then `python app.py`.
 
 Pick one LLM option in `.env`:
 
@@ -166,7 +156,7 @@ curl -X POST localhost:8000/research -H "Content-Type: application/json" \
      -d '{"question": "Is speculative decoding lossless in practice?"}'
 ```
 
-The API has three endpoints:
+`GET /` serves the web page. The API has three endpoints:
 
 - `GET /health` reports the configuration.
 - `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
@@ -176,8 +166,7 @@ Inputs follow the same rules as the UI. Each client address is limited to 5 acce
 
 ```bash
 docker build -t recon .
-docker run -p 7860:7860 --env-file .env recon                                    # UI
-docker run -p 8000:8000 --env-file .env recon uvicorn api:app --host 0.0.0.0     # API
+docker run -p 8000:8000 --env-file .env recon     # page at http://127.0.0.1:8000, API docs at /docs
 ```
 
 The image is built in CI; it has not been run with a live LLM yet.
@@ -194,15 +183,25 @@ The image is built in CI; it has not been run with a live LLM yet.
 
 Each question, the answer and the critic verdict are stored in a local SQLite file (`data/sessions.db`, git-ignored) for session memory and evaluation logging. On Hugging Face Spaces that disk is not persistent. Do not enter private information in a public deployment.
 
-## Deployment status
+## Deployment
 
-The Space runs on the free CPU tier and sleeps when unused. As of December 2026 the deployed version predates this README: it pins Gradio 6.10.0 and calls a Groq model that has been retired, so it needs a redeploy from this repository (with `GROQ_API_KEY` set as a Space secret) before it can answer questions.
+The server is one Docker image (no PyTorch) that serves the page and the API. Free options checked in December 2026:
+
+| Host | Free allowance | Notes |
+|---|---|---|
+| [Render](https://render.com/docs/free) (recommended) | 750 instance hours a month, sleeps after 15 minutes idle, wakes in about a minute | `render.yaml` in this repo: New > Blueprint, then paste `GROQ_API_KEY` when asked. Render may ask for a card to verify the account. |
+| [Koyeb](https://www.koyeb.com/docs/reference/instances) | One free service with 512 MB RAM and 0.1 vCPU | Deploy the Dockerfile from GitHub; set `GROQ_API_KEY` as a secret and `RECON_TRUST_PROXY=1`. |
+| Hugging Face Spaces | Creating a Gradio or Docker Space on CPU now requires a paid plan ([docs](https://huggingface.co/docs/hub/en/spaces-overview)) | The old v1 Space is no longer the recommended home. |
+
+Free hosts have ephemeral disks, so session memory (`data/sessions.db`) is lost on each restart or sleep. Each run uses the Groq free tier of whoever deploys it; the API limits each client to 5 accepted requests a minute.
 
 ## Project layout
 
 ```
-app.py                     Gradio UI (streams each step's progress)
-api.py                     HTTP API (FastAPI)
+app.py                     older Gradio UI (optional)
+api.py                     HTTP API (FastAPI); also serves the page
+web/                       the v2 page (HTML, CSS, JavaScript; no build step)
+render.yaml                Render deploy blueprint
 src/graph.py               LangGraph state machine
 src/agents/                planner, retriever, counter_evidence, critic, synthesizer
 src/reliability.py         per-paper reliability score
@@ -214,6 +213,7 @@ src/citations.py           citation check against retrieved papers
 src/prompt_safety.py       fencing of untrusted text in prompts
 src/tracing.py             per-step time and token trace
 src/validation.py          input validation shared by UI and API
+src/embeddings.py          embedding backends (ONNX by default, PyTorch optional)
 src/memory.py              SQLite session memory and verdict log
 eval/benchmark.py          split, tuning, repeated runs and report
 eval/                      questions, ground truth, older runners and results

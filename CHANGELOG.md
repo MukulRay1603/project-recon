@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### v2 (December 2026)
+- New web page (`web/`, plain HTML/CSS/JS) served by the API: streamed progress, verdict, cited answer with unmatched citations marked, papers with reliability labels, claims, per-step trace. Gradio is now optional.
+- Embeddings via fastembed (ONNX Runtime) by default; PyTorch and scikit-learn are no longer required. Semantic Scholar abstracts are embedded in one batch.
+- Docker image runs uvicorn on `$PORT`; `render.yaml` for a free Render deploy.
+- API rate limit behind a proxy uses the last X-Forwarded-For hop.
+- Version 1 is kept on the `legacy-v1` branch.
+
 ### December 2026 audit (see docs/AUDIT_2026-12.md)
 - Ported the November branch work: counter-evidence retrieval, shared Semantic Scholar rate limiter with retries, parallel retrieval, LLM timeouts, streaming UI, unit tests, CI.
 - LLM provider is configurable (Groq, Ollama, OpenAI-compatible); default Groq model changed to openai/gpt-oss-120b because llama-3.3-70b-versatile was retired.
