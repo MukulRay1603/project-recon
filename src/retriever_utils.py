@@ -136,7 +136,8 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._next_allowed = 0.0
 
-    def wait(self) -> None:
+    def wait(self) -> float:
+        """Block until this caller's slot; return the reserved start time."""
         with self._lock:
             now = self._clock()
             start = max(now, self._next_allowed)
@@ -144,6 +145,7 @@ class RateLimiter:
         delay = start - now
         if delay > 0:
             self._sleep(delay)
+        return start
 
 
 def _default_s2_interval() -> float:

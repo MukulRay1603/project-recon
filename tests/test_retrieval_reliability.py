@@ -35,10 +35,13 @@ def test_rate_limiter_is_shared_across_threads():
     starts = []
     lock = threading.Lock()
 
+    # Check the slots the limiter reserved, not wall-clock times taken after
+    # wait() returns: those depend on thread scheduling and made this test
+    # flaky on a loaded machine.
     def worker():
-        lim.wait()
+        start = lim.wait()
         with lock:
-            starts.append(time.monotonic())
+            starts.append(start)
 
     threads = [threading.Thread(target=worker) for _ in range(5)]
     for t in threads:
@@ -47,7 +50,7 @@ def test_rate_limiter_is_shared_across_threads():
         t.join()
     starts.sort()
     gaps = [b - a for a, b in zip(starts, starts[1:])]
-    assert all(g >= 0.045 for g in gaps), gaps
+    assert all(g >= 0.05 - 1e-9 for g in gaps), gaps  # never closer than the interval
 
 
 class Resp:
