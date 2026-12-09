@@ -116,7 +116,8 @@ def _parse_work(work: dict) -> Optional[dict]:
     }
 
 
-def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY) -> list[dict]:
+def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY,
+                    sort: Optional[str] = None) -> list[dict]:
     """
     Search OpenAlex for papers matching query string.
     Returns list of parsed paper dicts (compatible with Paper dataclass fields).
@@ -125,10 +126,11 @@ def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY) -> lis
     params = {
         "search": query,
         "filter": "type:article",
-        "sort": "cited_by_count:desc",
         "per-page": max_results,
         "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location",
     }
+    if sort:  # e.g. "cited_by_count:desc"; default is OpenAlex relevance ranking
+        params["sort"] = sort
     data = _safe_get(f"{OPENALEX_BASE}/works", params)
     if not data:
         return []

@@ -82,7 +82,7 @@ NOLIMIT = ru.RateLimiter(0)
 def test_retry_on_429_then_success_honors_retry_after():
     sleeps = []
     s = Session([Resp(429, headers={"Retry-After": "5"}), Resp(200, {"data": [1]})])
-    out = ru._get_with_retry("u", headers={}, params={}, limiter=NOLIMIT, sleep=sleeps.append, session=s)
+    out = ru._get_with_retry("u", headers={}, params={}, limiter=NOLIMIT, sleep=sleeps.append, session=s, max_retries=3)
     assert out == {"data": [1]}
     assert sleeps == [5.0]
 
@@ -91,7 +91,8 @@ def test_retry_on_timeout_with_exponential_backoff():
     sleeps = []
     s = Session([requests.exceptions.Timeout("t"), requests.exceptions.ConnectionError("c"),
                  Resp(503), Resp(200, {"ok": True})])
-    out = ru._get_with_retry("u", headers={}, params={}, limiter=NOLIMIT, sleep=sleeps.append, session=s)
+    out = ru._get_with_retry("u", headers={}, params={}, limiter=NOLIMIT, sleep=sleeps.append,
+                             session=s, max_retries=3)
     assert out == {"ok": True}
     assert sleeps == [1.0, 2.0, 4.0]
 
@@ -124,7 +125,7 @@ def _fake_sources(monkeypatch, delay=0.0):
 
     monkeypatch.setattr(retriever, "search_semantic_scholar", fake_s2)
     monkeypatch.setattr(retriever, "search_web", fake_web)
-    monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results: [])
+    monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results, sort=None: [])
 
 
 def test_parallel_retrieval_matches_sequential(monkeypatch):
@@ -152,3 +153,37 @@ def test_parallel_retrieval_is_faster_with_io_latency(monkeypatch):
     retriever.retriever_node(dict(state))
     par = time.perf_counter() - t0
     assert par < seq * 0.6, (seq, par)
+
+
+class _FakeEmbedder:
+    """Maps text to a 2-d vector: similar if it mentions 'cache'."""
+    def encode(self, texts):
+        import numpy as np
+        return np.array([[1.0, 0.0] if "cache" in t.lower() else [0.0, 1.0] for t in texts])
+
+
+def test_openalex_results_get_real_similarity_and_drop_incomplete(monkeypatch):
+    monkeypatch.setattr(ru, "get_embedder", lambda: _FakeEmbedder())
+    rows = [
+        {"title": "Unrelated", "abstract": "graphs", "year": 2024, "citation_count": 5, "paper_id": "a", "doi": "10.1/a"},
+        {"title": "KV cache paper", "abstract": "kv cache compression", "year": 2024, "citation_count": 5,
+         "paper_id": "b", "doi": "10.1/b", "authors": "X, Y"},
+        {"title": "No year", "abstract": "cache", "year": None, "paper_id": "c"},
+    ]
+    papers = ru.openalex_to_papers("kv cache", rows)
+    assert [p.paper_id for p in papers] == ["b", "a"]  # ranked by similarity, incomplete row dropped
+    assert papers[0].hybrid_score > papers[1].hybrid_score
+    assert papers[0].authors == ["X", "Y"] and papers[0].source == "openalex"
+
+
+def test_retriever_dedups_same_doi_across_sources(monkeypatch):
+    _fake_sources(monkeypatch)
+    monkeypatch.setattr(ru, "get_embedder", lambda: _FakeEmbedder())
+    s2_paper = Paper(title="S2 copy", abstract="a", year=2023, citation_count=1, paper_id="s2-x",
+                     doi="10.9/SAME", hybrid_score=0.9)
+    monkeypatch.setattr(retriever, "search_semantic_scholar", lambda q, limit, decay_config: [s2_paper])
+    monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results, sort=None: [
+        {"title": "OA copy", "abstract": "a", "year": 2023, "citation_count": 1,
+         "paper_id": "openalex:10.9/same", "doi": "10.9/same"}])
+    out = retriever.retriever_node({"sub_questions": ["q one"]})
+    assert [p.paper_id for p in out["retrieved_papers"]] == ["s2-x"]

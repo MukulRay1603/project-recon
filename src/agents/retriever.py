@@ -8,7 +8,7 @@ from src.retriever_utils import (
     search_semantic_scholar,
     search_web,
     build_citation_graph,
-    hybrid_score,
+    openalex_to_papers,
 )
 
 load_dotenv()
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 # How many results to fetch per sub-question per source
 S2_LIMIT_PER_QUESTION = 4
+OA_LIMIT_PER_QUESTION = 3  # per OpenAlex list (two lists per sub-question)
 WEB_LIMIT_PER_QUESTION = 3
 # Sub-questions are retrieved concurrently. S2 calls still respect the
 # process-wide rate limiter in retriever_utils; set to 1 for the old
@@ -72,92 +73,60 @@ def retriever_node(state: ResearchState) -> ResearchState:
     all_papers: list[Paper] = []
     all_web: list[WebResult] = []
     seen_paper_ids: set[str] = set()
+    seen_dois: set[str] = set()
     seen_urls: set[str] = set()
+
+    from src import openalex_utils
 
     def _retrieve_one(indexed_question):
         i, question = indexed_question
         logger.info(f"Retriever: searching for sub-question {i+1}: {question[:60]}")
-        s2_query = _to_search_query(question)
-        logger.info(f"  S2 keyword query: '{s2_query}'")
+        keyword_query = _to_search_query(question) or question
+        logger.info(f"  keyword query: '{keyword_query}'")
         papers = search_semantic_scholar(
-            s2_query,
+            keyword_query,
             limit=S2_LIMIT_PER_QUESTION,
             decay_config=decay_config,
         )
+        # OpenAlex is queried for every sub-question, not only as a fallback:
+        # without an S2 key the public S2 pool often answers 429, and OpenAlex
+        # is free with a 10 requests/second per-IP limit.
+        # Two OpenAlex lists: relevance-ranked finds recent work, most-cited
+        # finds the foundational papers that relevance ranking alone missed
+        # (measured: relevance-only gave 0 FOUNDATIONAL labels in 24 papers).
+        oa_raw = []
+        for sort in (None, "cited_by_count:desc"):
+            try:
+                oa_raw += openalex_utils.search_openalex(
+                    keyword_query, max_results=OA_LIMIT_PER_QUESTION, sort=sort)
+            except Exception as e:
+                logger.warning(f"OpenAlex search failed for '{keyword_query[:40]}': {e}")
+        oa_papers = openalex_to_papers(question, oa_raw, decay_config)
         web_results = search_web(question, limit=WEB_LIMIT_PER_QUESTION)
-        return papers, web_results
+        return papers + oa_papers, web_results
 
     # Fetch in parallel; pool.map returns results in sub-question order, so
-    # de-duplication below is deterministic and identical to the old loop.
+    # de-duplication below is deterministic and identical to a sequential loop.
     workers = max(1, min(RETRIEVAL_WORKERS, len(sub_questions)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         per_question = list(pool.map(_retrieve_one, enumerate(sub_questions)))
 
     for papers, web_results in per_question:
         for p in papers:
-            if p.paper_id and p.paper_id not in seen_paper_ids:
+            doi = (p.doi or "").lower()
+            if doi and doi in seen_dois:
+                continue
+            if p.paper_id and p.paper_id in seen_paper_ids:
+                continue
+            if doi:
+                seen_dois.add(doi)
+            if p.paper_id:
                 seen_paper_ids.add(p.paper_id)
-                all_papers.append(p)
-            elif not p.paper_id:
-                all_papers.append(p)
+            all_papers.append(p)
         for r in web_results:
             if r.url and r.url not in seen_urls:
                 seen_urls.add(r.url)
                 all_web.append(r)
-
-    # --- Phase 2.2: OpenAlex augmentation ---
-    from src.openalex_utils import search_openalex
-    existing_dois = {p.doi.lower() for p in all_papers if p.doi}
-    existing_ids = {p.paper_id for p in all_papers}
-
-    if len(all_papers) < 12:
-        def _oa(question):
-            try:
-                return search_openalex(question, max_results=3)
-            except Exception as e:
-                logger.warning(f"OpenAlex augmentation failed for '{question[:40]}': {e}")
-                return []
-
-        oa_questions = sub_questions[:2]  # only first 2 sub-questions
-        with ThreadPoolExecutor(max_workers=max(1, len(oa_questions))) as pool:
-            oa_batches = list(pool.map(_oa, oa_questions))
-
-        for question, oa_results in zip(oa_questions, oa_batches):
-            try:
-                for r in oa_results:
-                    doi_lower = (r.get("doi") or "").lower()
-                    pid = r.get("paper_id") or ""
-                    # Skip if we already have this paper by DOI or paper_id
-                    if doi_lower and doi_lower in existing_dois:
-                        continue
-                    if pid in existing_ids:
-                        continue
-                    # Build Paper object from OpenAlex result
-                    p = Paper(
-                        title=r.get("title") or "",
-                        abstract=r.get("abstract") or "",
-                        year=r.get("year") or 0,
-                        citation_count=r.get("citation_count") or 0,
-                        paper_id=pid,
-                        authors=[a.strip() for a in (r.get("authors") or "").split(",") if a.strip()],
-                        references=[],
-                        doi=r.get("doi") or "",
-                        source="openalex",
-                    )
-                    if not p.title or not p.year:
-                        continue
-                    p.hybrid_score = hybrid_score(
-                        semantic_sim=0.3,  # conservative default — no query embedding for OA papers
-                        year=p.year,
-                        citation_count=p.citation_count,
-                        decay_config=decay_config,
-                    )
-                    all_papers.append(p)
-                    existing_dois.add(doi_lower)
-                    existing_ids.add(pid)
-            except Exception as e:
-                logger.warning(f"OpenAlex augmentation failed for '{question[:40]}': {e}")
-                continue
 
     # Sort papers by hybrid score descending
     all_papers.sort(key=lambda p: p.hybrid_score, reverse=True)

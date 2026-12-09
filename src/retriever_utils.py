@@ -159,7 +159,11 @@ def _default_s2_interval() -> float:
 
 S2_RATE_LIMITER = RateLimiter(_default_s2_interval())
 S2_TIMEOUT = float(os.getenv("S2_TIMEOUT", "15"))
-S2_MAX_RETRIES = 3
+# Without a key the shared public pool is often saturated: in two live runs
+# 12 of 12 and 11 of 12 attempts got 429, and retries only added time. So
+# without a key S2 gets a single attempt; OpenAlex carries retrieval.
+# With a key, keep the longer retry budget.
+S2_MAX_RETRIES = int(os.getenv("S2_MAX_RETRIES", "3" if os.getenv("S2_API_KEY") else "0"))
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
@@ -285,6 +289,40 @@ def search_semantic_scholar(
     return papers
 
 
+def openalex_to_papers(query: str, results: list[dict], decay_config: str = "linear") -> list[Paper]:
+    """Turn OpenAlex search results into ranked Paper objects.
+
+    Uses the same hybrid score as Semantic Scholar results, including real
+    query-abstract similarity (the earlier code gave every OpenAlex paper a
+    fixed similarity of 0.3). Results without a title or year are dropped.
+    """
+    rows = [r for r in results or [] if r.get("title") and r.get("year")]
+    if not rows:
+        return []
+    from sklearn.metrics.pairwise import cosine_similarity
+
+    embedder = get_embedder()
+    query_vec = embedder.encode([query])
+    texts = [r.get("abstract") or r["title"] for r in rows]
+    sims = cosine_similarity(query_vec, embedder.encode(texts))[0]
+    papers = []
+    for r, sim in zip(rows, sims):
+        papers.append(Paper(
+            title=r["title"],
+            abstract=r.get("abstract") or "",
+            year=int(r["year"]),
+            citation_count=int(r.get("citation_count") or 0),
+            paper_id=r.get("paper_id") or "",
+            authors=[a.strip() for a in (r.get("authors") or "").split(",") if a.strip()],
+            references=[],
+            doi=r.get("doi") or "",
+            hybrid_score=hybrid_score(float(sim), int(r["year"]), int(r.get("citation_count") or 0), decay_config),
+            source="openalex",
+        ))
+    papers.sort(key=lambda p: p.hybrid_score, reverse=True)
+    return papers
+
+
 # ---------------------------------------------------------------------------
 # DuckDuckGo web search (with Tavily fallback)
 # ---------------------------------------------------------------------------
@@ -326,8 +364,9 @@ def _ddg_search(query: str, limit: int) -> list[WebResult]:
             raw = list(ddgs.text(
                 search_query,
                 max_results=limit,
-                region="wt-wt",      # worldwide — avoids regional override
-                safesearch="off",
+                # "wt-wt" made ddgs query a non-existent wt.wikipedia.org host.
+                region="us-en",
+                safesearch="moderate",
             ))
         results = []
         for r in raw:
