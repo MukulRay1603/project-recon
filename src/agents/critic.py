@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime
 from dotenv import load_dotenv
 from src.llm_config import get_chat_model
@@ -110,6 +111,14 @@ def _detect_contradictions(papers: list[Paper]) -> list[tuple[str, str, str]]:
 # below this value. It was tuned on the same 130-question benchmark it is
 # reported on (0.40 -> 0.50), so treat benchmark recall as optimistic.
 STALE_RELIABILITY_THRESHOLD = 0.50
+
+
+def stale_threshold() -> float:
+    """RECON_STALE_THRESHOLD overrides the default (used by eval/benchmark.py tune)."""
+    try:
+        return float(os.environ.get("RECON_STALE_THRESHOLD", STALE_RELIABILITY_THRESHOLD))
+    except ValueError:
+        return STALE_RELIABILITY_THRESHOLD
 # Used only when reliability scoring fails entirely (v1 behaviour).
 STALE_AGE_MONTHS_FALLBACK = 24
 
@@ -247,14 +256,20 @@ def critic_node(state: ResearchState) -> ResearchState:
     # v2: STALE = low reliability across retrieved papers (not just mean age)
     if reliability_scores:
         mean_reliability = sum(rs.score for rs in reliability_scores.values()) / len(reliability_scores)
-        is_stale = mean_reliability < STALE_RELIABILITY_THRESHOLD
-        stale_reason = (f"mean reliability {mean_reliability:.2f} < {STALE_RELIABILITY_THRESHOLD:.2f} "
+        is_stale = mean_reliability < stale_threshold()
+        stale_reason = (f"mean reliability {mean_reliability:.2f} < {stale_threshold():.2f} "
                         f"threshold, mean age {mean_age:.0f} months")
     else:
+        mean_reliability = None
         # fallback to v1 age threshold if scorer failed
         is_stale = mean_age > STALE_AGE_MONTHS_FALLBACK
         stale_reason = (f"reliability scores unavailable; mean age {mean_age:.0f} months > "
                         f"{STALE_AGE_MONTHS_FALLBACK} month fallback threshold")
+
+    # Mean reliability of each critic pass, so the threshold can be tuned
+    # offline on recorded runs (eval/benchmark.py tune).
+    history = list(state.get("reliability_history") or []) + [
+        round(mean_reliability, 4) if mean_reliability is not None else None]
 
     contradictions = _detect_contradictions(papers)
     # v2.1: also check against papers found by the counter-evidence search.
@@ -291,6 +306,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "rewritten_questions": [],
             "calibration_bin": Verdict.PASS,
             "paper_reliability_scores": {pid: rs.__dict__ for pid, rs in reliability_scores.items()},
+            "reliability_history": history,
         }
 
     # --- Non-PASS path: rewrite questions and return ---
@@ -303,4 +319,5 @@ def critic_node(state: ResearchState) -> ResearchState:
         "retry_count": retry_count + 1,
         "calibration_bin": verdict,
         "paper_reliability_scores": {pid: rs.__dict__ for pid, rs in reliability_scores.items()},
+        "reliability_history": history,
     }

@@ -104,3 +104,4 @@ class ResearchState(TypedDict):
     paper_reliability_scores: dict        # {paper_id: ReliabilityScore.__dict__}
     citation_check: dict                  # {total, grounded, ungrounded, grounded_rate}
     trace: list                           # per-node {node, ms, llm_calls, input_tokens, output_tokens}
+    reliability_history: list             # mean paper reliability per critic pass

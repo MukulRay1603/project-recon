@@ -58,3 +58,8 @@ CLEANUP_DONE_*.md
 *_VERIFICATION.md
 *_RECON.md
 ROTATION_CHECKLIST.md
+
+!eval/results/benchmark-*/
+eval/results/benchmark-*/*
+!eval/results/benchmark-*/*.csv
+!eval/results/benchmark-*/REPORT.md

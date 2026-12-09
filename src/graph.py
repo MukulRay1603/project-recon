@@ -208,6 +208,7 @@ def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchSt
         "paper_reliability_scores": {},
         "citation_check": {},
         "trace": [],
+        "reliability_history": [],
     }
 
 
