@@ -1,6 +1,15 @@
-# CHANGELOG — RECON v2 (Edge Reliability)
+# CHANGELOG: RECON
 
 ## [Unreleased]
+
+### December 2026 audit (see docs/AUDIT_2026-12.md)
+- Ported the November branch work: counter-evidence retrieval, shared Semantic Scholar rate limiter with retries, parallel retrieval, LLM timeouts, streaming UI, unit tests, CI.
+- LLM provider is configurable (Groq, Ollama, OpenAI-compatible); default Groq model changed to openai/gpt-oss-120b because llama-3.3-70b-versatile was retired.
+- Input validation (length, session id, decay setting) and a bounded request queue.
+- Fixed: STALE explanation text, substring stopword removal in search queries, hardcoded year in reliability scoring, unclamped LLM coherence scores, unclosed SQLite connections, crash on corrupt cache files.
+- Dependency minimums raised past known advisories; CI adds pip-audit and gitleaks.
+- README rewritten to report only results backed by files in the repo; private planning notes removed from the tree.
+- Not re-measured: the 130-question benchmark (needs an LLM key).
 
 ### Phase 2 — Edge Reliability Scoring + OpenAlex Augmentation
 - 2.1: Created src/openalex_utils.py
