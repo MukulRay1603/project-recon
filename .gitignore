@@ -43,7 +43,7 @@ Thumbs.db
 docs/*.png
 docs/*.json
 
-# Claude Code
+# Local editor and assistant settings
 .claude/
 
 # Secrets
