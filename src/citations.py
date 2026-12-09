@@ -16,9 +16,14 @@ import unicodedata
 from dataclasses import dataclass, field
 
 _BRACKET_RE = re.compile(r"\[([^\[\]\n]{1,200})\](?!\()")  # skip Markdown links [text](url)
-_AUTHOR_YEAR_RE = re.compile(r"^(?P<who>.+?)[,\s]+(?P<year>(?:19|20)\d{2})[a-z]?$")
+_AUTHOR_YEAR_RE = re.compile(r"^(?P<who>.+?)[,\s]+\(?(?P<year>(?:19|20)\d{2})[a-z]?\)?$")
 _INDEX_RE = re.compile(r"^(?P<web>W)?(?P<n>\d{1,2})$", re.IGNORECASE)
-_STOP = {"et", "al", "al.", "and", "&", "the"}
+_INDEX_LIST_RE = re.compile(r"^\d{1,2}(?:\s*[,\u2013-]\s*\d{1,2})+$")
+_PREFIX_RE = re.compile(r"^(?:e\.g\.|i\.e\.|see also|see|cf\.|for example)[,:\s]+", re.IGNORECASE)
+_YEAR_SPLIT_RE = re.compile(r"(?<=\d{4}),\s*|(?<=\d{4}[a-z]),\s*|(?<=\d{4}\)),\s*")
+_NAME_END = {"et", "al", "al.", "and", "&"}
+# Lowercase words allowed inside a surname ("van der Berg", "de la Cruz").
+_PARTICLES = {"van", "von", "der", "den", "de", "del", "della", "la", "le", "di", "da", "du", "dos", "bin", "al-"}
 
 
 @dataclass
@@ -47,9 +52,29 @@ def _surname(name: str) -> str:
     return _fold(parts[-1]) if parts else ""
 
 
-def _cited_surname(who: str) -> str:
-    tokens = [t for t in re.split(r"[\s,]+", _fold(who)) if t and t not in _STOP]
-    return tokens[0].strip(".") if tokens else ""
+def _name_tokens(who: str) -> list[str] | None:
+    """Tokens of the first cited author's name, or None if `who` does not
+    look like an author ("ICLR", "Released in")."""
+    name = []
+    for tok in re.split(r"[\s,]+", who.strip()):
+        if not tok:
+            continue
+        if tok.lower() in _NAME_END:
+            break
+        name.append(tok)
+    if not name or len(name) > 4:
+        return None
+    for tok in name:
+        if tok.lower() in _PARTICLES:
+            continue
+        if not tok[0].isupper() or (len(tok) > 1 and tok.isupper()):
+            return None  # lowercase word, or an acronym such as a venue
+    return name
+
+
+def _cited_surname(who: str) -> str | None:
+    name = _name_tokens(who)
+    return _fold(name[-1]).strip(".") if name else None
 
 
 def check_citations(text: str, papers: list, web_results: list | None = None,
@@ -69,8 +94,21 @@ def check_citations(text: str, papers: list, web_results: list | None = None,
 
     report = CitationReport()
     for match in _BRACKET_RE.finditer(text or ""):
-        for part in match.group(1).split(";"):
-            part = part.strip()
+        inner = match.group(1).strip()
+        if _INDEX_LIST_RE.match(inner):  # [1, 2] or [1-3]
+            nums = [int(n) for n in re.findall(r"\d{1,2}", inner)]
+            if re.search(r"\d\s*[\u2013-]\s*\d", inner) and len(nums) == 2:
+                nums = list(range(nums[0], nums[1] + 1))
+            for n in nums:
+                report.total += 1
+                if 1 <= n <= len(shown):
+                    report.grounded += 1
+                else:
+                    report.ungrounded.append(str(n))
+            continue
+        parts = [x for chunk in inner.split(";") for x in _YEAR_SPLIT_RE.split(chunk)]
+        for part in parts:
+            part = _PREFIX_RE.sub("", part.strip()).strip()
             idx = _INDEX_RE.match(part)
             if idx:
                 n = int(idx.group("n"))
@@ -78,9 +116,10 @@ def check_citations(text: str, papers: list, web_results: list | None = None,
                 ok = 1 <= n <= limit
             else:
                 ay = _AUTHOR_YEAR_RE.match(part)
-                if not ay:
-                    continue  # not a citation, e.g. "[optional]"
-                ok = (_cited_surname(ay.group("who")), int(ay.group("year"))) in known
+                surname = _cited_surname(ay.group("who")) if ay else None
+                if not surname:
+                    continue  # not a citation, e.g. "[optional]" or "[ICLR 2021]"
+                ok = (surname, int(ay.group("year"))) in known
             report.total += 1
             if ok:
                 report.grounded += 1

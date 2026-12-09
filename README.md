@@ -172,7 +172,7 @@ The API has three endpoints:
 - `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
 - `POST /research/stream` sends one server-sent event per pipeline step, then the result.
 
-Inputs follow the same rules as the UI. Each client address is limited to 5 requests per minute.
+Inputs follow the same rules as the UI. Each client address is limited to 5 accepted requests per minute (in memory, per process). Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the limit uses the forwarded client address.
 
 ```bash
 docker build -t recon .
@@ -185,7 +185,7 @@ The image is built in CI; it has not been run with a live LLM yet.
 ## Limitations
 
 - Contradiction detection was 0 of 30 in the last measured run. Similarity search returns papers that agree with each other. The counter-evidence step was added to address this and has not yet been measured.
-- The citation check matches surname and year. It catches invented sources, but not a real paper cited for something it does not say.
+- The citation check matches surname and year, and recognises the common forms (`[e.g., Vaswani et al., 2017]`, `[van der Berg et al., 2020]`, `[1-3]`). It catches invented sources, but not a real paper cited for something it does not say.
 - Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers.
 - The LLM sees paper abstracts and the user's question. That text is fenced and labelled as data in every prompt, which narrows prompt injection but cannot rule it out. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
 - Retrieval depends on free public APIs with rate limits. When a source fails, RECON continues with fewer papers instead of stopping.

@@ -95,12 +95,17 @@ def retry_retriever_node(state: ResearchState) -> ResearchState:
     new_papers = result.get("retrieved_papers") or []
 
     seen_ids = {p.paper_id for p in existing_papers if p.paper_id}
+    seen_dois = {p.doi.lower() for p in existing_papers if p.doi}
     merged = list(existing_papers)
     for p in new_papers:
-        if p.paper_id not in seen_ids:
-            merged.append(p)
-            if p.paper_id:
-                seen_ids.add(p.paper_id)
+        doi = (p.doi or "").lower()
+        if (p.paper_id and p.paper_id in seen_ids) or (doi and doi in seen_dois):
+            continue
+        merged.append(p)
+        if p.paper_id:
+            seen_ids.add(p.paper_id)
+        if doi:
+            seen_dois.add(doi)
 
     # Sort merged by hybrid score
     merged.sort(key=lambda p: p.hybrid_score, reverse=True)

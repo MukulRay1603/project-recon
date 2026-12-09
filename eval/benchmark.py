@@ -108,10 +108,19 @@ def default_judge(question: str, ground_truth: str, position: str, category: str
 
 
 def _done_ids(path: str) -> set[str]:
+    """Ids already finished. Rows that ended in an error are removed from the
+    file so a restart runs those questions again."""
     if not os.path.exists(path):
         return set()
     with open(path, encoding="utf-8", newline="") as f:
-        return {r["question_id"] for r in csv.DictReader(f)}
+        rows = list(csv.DictReader(f))
+    good = [r for r in rows if not r.get("error")]
+    if len(good) != len(rows):
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=COLUMNS)
+            writer.writeheader()
+            writer.writerows(good)
+    return {r["question_id"] for r in good}
 
 
 def run_questions(questions: list[dict], gt: dict, out_path: str, runner=recon_runner,
@@ -218,7 +227,13 @@ def tune_threshold(rows: list[dict], grid=None) -> tuple[float, list[tuple]]:
     """Choose the STALE threshold that maximises Category B recall minus
     Category A flag rate, from first-pass mean reliability. CONTRADICTED
     verdicts count as flagged at every threshold. Ties go to the threshold
-    nearest the current default (0.50)."""
+    nearest the current default (0.50).
+
+    This is an offline approximation: it scores the first critic pass only.
+    In a real run a STALE first pass triggers a retry, which can end in PASS
+    or CONTRADICTED, so the test-split report (final verdicts) can differ
+    from the tuning table. Use the tuning table to choose the threshold and
+    the test report for the published numbers."""
     grid = grid or [round(0.30 + 0.02 * i, 2) for i in range(21)]
     usable = [r for r in rows if not r.get("error") and r.get("first_pass_reliability") not in ("", None)]
     a = [r for r in usable if r["category"] == "A"]

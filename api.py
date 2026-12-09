@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -44,6 +45,9 @@ class RateLimiter:
     def allow(self, key: str) -> bool:
         now = self.clock()
         with self._lock:
+            if len(self._hits) > 10_000:  # drop idle clients so memory stays bounded
+                for k in [k for k, h in self._hits.items() if not h or now - h[-1] > self.window]:
+                    del self._hits[k]
             hits = self._hits[key]
             while hits and now - hits[0] > self.window:
                 hits.popleft()
@@ -56,9 +60,18 @@ class RateLimiter:
 limiter = RateLimiter()
 
 
-def rate_limited(request: Request) -> None:
-    client = request.client.host if request.client else "unknown"
-    if not limiter.allow(client):
+def client_key(request: Request) -> str:
+    """Client address. Behind a reverse proxy set RECON_TRUST_PROXY=1 so the
+    first X-Forwarded-For address is used instead of the proxy's."""
+    if os.getenv("RECON_TRUST_PROXY") == "1":
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def check_rate(request: Request) -> None:
+    if not limiter.allow(client_key(request)):
         raise HTTPException(status_code=429, detail="Too many requests. Try again in a minute.")
 
 
@@ -119,9 +132,10 @@ def _stream_fn():
     return stream_recon
 
 
-@app.post("/research", dependencies=[Depends(rate_limited)])
-def research(req: ResearchRequest, stream_fn=Depends(_stream_fn)) -> dict:
+@app.post("/research")
+def research(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_fn)) -> dict:
     query, session_id, decay = _checked(req)
+    check_rate(request)  # after validation, so rejected input does not use up the quota
     state: dict = {}
     try:
         for node, state in stream_fn(query=query, session_id=session_id, decay_config=decay):
@@ -132,9 +146,10 @@ def research(req: ResearchRequest, stream_fn=Depends(_stream_fn)) -> dict:
     return result_json(state)
 
 
-@app.post("/research/stream", dependencies=[Depends(rate_limited)])
-def research_stream(req: ResearchRequest, stream_fn=Depends(_stream_fn)) -> StreamingResponse:
+@app.post("/research/stream")
+def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_fn)) -> StreamingResponse:
     query, session_id, decay = _checked(req)
+    check_rate(request)
 
     def events():
         try:

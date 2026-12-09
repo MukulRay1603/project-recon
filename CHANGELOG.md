@@ -19,6 +19,8 @@
 - Per-step time and token trace in state and the UI; graph compiled once per process.
 - `eval/benchmark.py`: stratified tuning/test split, offline threshold tuning, repeated runs, report with mean and range.
 - HTTP API (FastAPI) with rate limiting, Dockerfile, Docker build in CI.
+- Counter-evidence also searches OpenAlex; citation lookups for reliability run on 4 threads.
+- Review fixes: hyphenated terms kept in search queries, DOI de-duplication on retry, citation check handles `e.g.`, particles, lists and ranges, failed benchmark questions retried on resume, API rate limit counted after validation.
 
 ### Phase 2: Edge Reliability Scoring + OpenAlex Augmentation
 - 2.1: Created src/openalex_utils.py

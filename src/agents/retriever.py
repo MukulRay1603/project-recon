@@ -42,7 +42,7 @@ def _to_search_query(question: str) -> str:
     ]
     q = question.lower().strip().rstrip("?")
     for sw in stopwords:
-        q = re.sub(rf"\b{re.escape(sw)}\b", " ", q)
+        q = re.sub(rf"(?<![\w-]){re.escape(sw)}(?![\w-])", " ", q)
     # Collapse whitespace
     q = re.sub(r"\s+", " ", q).strip()
     # Cap at 6 words

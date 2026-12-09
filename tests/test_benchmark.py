@@ -35,11 +35,12 @@ def test_run_records_rows_resumes_and_survives_errors(tmp_path):
 
     out = os.path.join(tmp_path, "run1.csv")
     bm.run_questions(qs, {}, out, runner=runner, judge=lambda *a: "MATCH")
-    bm.run_questions(qs, {}, out, runner=runner, judge=lambda *a: "MATCH")  # resume: nothing new
     rows = bm.read_rows(out)
     assert len(calls) == 3 and [r["question_id"] for r in rows] == ["A1", "B1", "C1"]
-    assert rows[1]["error"].startswith("RuntimeError") and rows[0]["position_accuracy"] == "MATCH"
     m = bm.run_metrics(rows)
+    bm.run_questions(qs, {}, out, runner=runner, judge=lambda *a: "MATCH")  # resume: only the failed one
+    assert calls[3:] == ["boom"] and len(bm.read_rows(out)) == 3
+    assert rows[1]["error"].startswith("RuntimeError") and rows[0]["position_accuracy"] == "MATCH"
     assert m["error_rate"] == 1 / 3 and m["citations_grounded"] == 0.5 and m["catB_caught"] is None
 
 

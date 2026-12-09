@@ -324,7 +324,7 @@ def run_query(query, session_id, decay_config, history, stream_fn=None, status=N
         msg = friendly_error(e)
         history.append({"role": "assistant", "content": msg})
         err = (f"<div class='rc-card rc-tone-bad'><p>{esc(msg)}</p>"
-               f"<p class='rc-meta'>Details: {esc(type(e).__name__)}: {esc(str(e)[:200])}</p></div>")
+               f"<p class='rc-meta'>Error type: {esc(type(e).__name__)}. Details are in the server log.</p></div>")
         yield (history, session_id, progress_html(events, running, failed=True), err,
                paper_cards_html(state.get("retrieved_papers")), blank[1], claims_html([]),
                gr.update(), gr.update())

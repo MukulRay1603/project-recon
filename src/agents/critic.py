@@ -227,6 +227,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "retry_count": retry_count + 1,
             "calibration_bin": Verdict.INSUFFICIENT,
             "paper_reliability_scores": {},
+            "reliability_history": list(state.get("reliability_history") or []) + [None],
         }
 
     # INSUFFICIENT — scores too low
@@ -241,6 +242,7 @@ def critic_node(state: ResearchState) -> ResearchState:
             "retry_count": retry_count + 1,
             "calibration_bin": Verdict.INSUFFICIENT,
             "paper_reliability_scores": {},
+            "reliability_history": list(state.get("reliability_history") or []) + [None],
         }
 
     # --- Phase 2.4: Compute edge reliability scores for all papers ---
