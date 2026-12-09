@@ -8,7 +8,7 @@ keyword heuristics + LLM judge. It includes a `position_acknowledges_debate`
 boost that can override an LLM "not contested" verdict when keywords like
 "debate", "camp", "contested" appear in the synthesized position.
 
-STATUS: ARCHIVED — DO NOT USE FOR REPORTED METRICS
+STATUS: ARCHIVED: DO NOT USE FOR REPORTED METRICS
 
 The honest contradiction catch rate for RECON v1 is 0%. This file must not
 be used to generate any numbers reported in a paper. It is preserved here
