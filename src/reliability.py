@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 from datetime import datetime  # noqa: E402
 
 from src.llm_config import get_chat_model  # noqa: E402
+from src.prompt_safety import DATA_RULE, data  # noqa: E402
 
 CURRENT_YEAR = datetime.now().year
 
@@ -95,8 +96,8 @@ def _compute_coherence_batch(papers: list, query: str) -> list[float]:
     for i, p in enumerate(papers):
         abstract_snippet = (p.abstract or "")[:300]
         paper_summaries.append(
-            f"Paper {i+1}: [{p.year}] {p.title}\n"
-            f"Abstract: {abstract_snippet}"
+            f"Paper {i+1}: [{p.year}] {data(p.title, 300)}\n"
+            f"Abstract: {data(abstract_snippet)}"
         )
 
     papers_text = "\n\n".join(paper_summaries)
@@ -113,9 +114,10 @@ For each paper provided, assign a content_coherence score from 0.0 to 1.0:
 Respond ONLY with a JSON array of objects, one per paper, in the same order:
 [{"paper_index": 1, "coherence": 0.8, "reason": "one sentence"}, ...]
 
-Be concise. No other text."""
+Be concise. No other text.
+""" + DATA_RULE
 
-    user_prompt = f"""Research query context: {query[:200]}
+    user_prompt = f"""Research query context: {data(query, 200)}
 
 Papers to assess:
 {papers_text}

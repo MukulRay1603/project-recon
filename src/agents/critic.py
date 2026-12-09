@@ -8,6 +8,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from src.llm_parsing import ContradictionVerdict, invoke_parsed, parse_object, parse_string_array
 from src.state import ResearchState, Paper, Verdict
 from src.reliability import score_papers
+from src.prompt_safety import DATA_RULE, data
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -35,7 +36,8 @@ Output ONLY a JSON object:
 {"contradicts": true/false, "reason": "one sentence explanation"}
 
 Be strict — only mark contradicts=true if there is a clear, explicit disagreement on a specific technical claim.
-Do not mark contradicts=true just because papers propose different methods."""
+Do not mark contradicts=true just because papers propose different methods.
+""" + DATA_RULE
 
 REWRITE_SYSTEM = """You are rewriting research sub-questions to improve search results.
 
@@ -64,11 +66,11 @@ def _check_contradiction(paper_a: Paper, paper_b: Paper) -> tuple[bool, str]:
     if not paper_a.abstract or not paper_b.abstract:
         return False, "Missing abstract"
 
-    prompt = f"""Paper A ({paper_a.year}): {paper_a.title}
-Abstract: {paper_a.abstract[:400]}
+    prompt = f"""Paper A ({paper_a.year}): {data(paper_a.title, 300)}
+Abstract: {data(paper_a.abstract, 400)}
 
-Paper B ({paper_b.year}): {paper_b.title}
-Abstract: {paper_b.abstract[:400]}
+Paper B ({paper_b.year}): {data(paper_b.title, 300)}
+Abstract: {data(paper_b.abstract, 400)}
 
 Does paper B explicitly contradict or supersede paper A?"""
 

@@ -9,6 +9,7 @@ from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
 from src.citations import check_citations, citation_note
 from src.llm_parsing import ClaimItem, invoke_parsed, parse_array
 from src.memory import save_turn, log_verdict
+from src.prompt_safety import DATA_RULE, data
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -56,7 +57,8 @@ Rules:
 - Use ONLY the provided papers as sources. Do not invent citations.
 - Be precise and technical. This is for ML researchers.
 - Bold key technical terms using **term** markdown syntax.
-- Keep each section tight — no filler sentences."""
+- Keep each section tight — no filler sentences.
+""" + DATA_RULE
 
 
 CLAIM_EXTRACTOR_SYSTEM = """You are extracting individual claims from a research synthesis.
@@ -80,7 +82,8 @@ Confidence levels:
 - medium: older consensus or single recent paper
 - low: single source, contested, or pre-2020
 
-flagged: true if the claim is contested or came from a CONTRADICTED verdict."""
+flagged: true if the claim is contested or came from a CONTRADICTED verdict.
+""" + DATA_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -96,15 +99,15 @@ def _format_evidence(papers: list[Paper], web_results: list[WebResult]) -> str:
         if len(p.authors) > 2:
             author_str += " et al."
         lines.append(
-            f"\n[{i}] {p.title}\n"
+            f"\n[{i}] {data(p.title, 300)}\n"
             f"    Authors: {author_str} | Year: {p.year} | Citations: {p.citation_count}\n"
-            f"    Abstract: {p.abstract[:300]}..."
+            f"    Abstract: {data(p.abstract, 300)}"
         )
 
     if web_results:
         lines.append("\n=== Web Sources ===")
         for i, r in enumerate(web_results[:3], 1):
-            lines.append(f"\n[W{i}] {r.title}\n    {r.snippet[:200]}...")
+            lines.append(f"\n[W{i}] {data(r.title, 200)}\n    {data(r.snippet, 200)}")
 
     return "\n".join(lines)
 
@@ -208,7 +211,7 @@ def synthesizer_node(state: ResearchState) -> ResearchState:
     elif critic_verdict == "FORCED_PASS":
         verdict_note = "\nNOTE: Evidence is limited. Acknowledge uncertainty where appropriate.\n"
 
-    user_prompt = f"""Research query: {query}
+    user_prompt = f"""Research query: {data(query, 1000)}
 {verdict_note}
 {evidence}
 {prior_context}
