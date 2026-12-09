@@ -25,8 +25,6 @@ Dominant signal labels (for explainability in synthesizer output):
 import logging
 from dataclasses import dataclass
 from typing import Optional
-import json
-import re
 
 logger = logging.getLogger(__name__)
 
@@ -127,32 +125,22 @@ Return ONLY the JSON array."""
     try:
         from langchain_core.messages import SystemMessage, HumanMessage
 
-        llm = get_chat_model(temperature=0.1)
-        response = llm.invoke([
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt),
-        ])
-        raw = response.content.strip()
+        from src.llm_parsing import CoherenceItem, invoke_parsed, parse_array
 
-        # Extract JSON array
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            data = json.loads(match.group())
-            scores = [0.5] * len(papers)  # default
-            for item in data:
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    idx = int(item.get("paper_index", 0)) - 1
-                except (TypeError, ValueError):
-                    continue  # 1-indexed in prompt
-                if 0 <= idx < len(papers):
-                    try:
-                        value = float(item.get("coherence", 0.5))
-                    except (TypeError, ValueError):
-                        value = 0.5
-                    # LLM output is untrusted: clamp to the documented [0, 1] range.
-                    scores[idx] = min(1.0, max(0.0, value))
+        llm = get_chat_model(temperature=0.1)
+        items = invoke_parsed(
+            lambda msgs: llm.invoke(msgs).content.strip(),
+            [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
+            lambda raw: parse_array(raw, CoherenceItem),
+            schema="CoherenceItem",
+        )
+        if items:
+            # Papers the reply skipped keep a neutral 0.5. Values are clamped
+            # to [0, 1] by the schema, since LLM output is untrusted.
+            scores = [0.5] * len(papers)
+            for item in items:
+                if item.paper_index <= len(papers):
+                    scores[item.paper_index - 1] = item.coherence
             return scores
 
     except Exception as e:

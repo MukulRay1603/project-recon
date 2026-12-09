@@ -1,5 +1,4 @@
 import logging
-import json
 import re
 from datetime import datetime
 from dotenv import load_dotenv
@@ -7,6 +6,7 @@ from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
+from src.llm_parsing import ClaimItem, invoke_parsed, parse_array
 from src.memory import save_turn, log_verdict
 
 load_dotenv()
@@ -141,26 +141,16 @@ Contradicted verdict: {is_contradicted}
 Extract 4-6 key claims as a JSON array."""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=CLAIM_EXTRACTOR_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            claims_data = json.loads(match.group())
-            claims = []
-            for c in claims_data:
-                if not isinstance(c, dict):
-                    continue
-                claims.append(Claim(
-                    text=c.get("text", ""),
-                    source_title=c.get("source_title", ""),
-                    source_year=int(c.get("source_year", 0)),
-                    confidence=c.get("confidence", "medium"),
-                    flagged=bool(c.get("flagged", False)),
-                ))
-            return claims
+        items = invoke_parsed(
+            lambda msgs: get_llm().invoke(msgs).content.strip(),
+            [SystemMessage(content=CLAIM_EXTRACTOR_SYSTEM), HumanMessage(content=prompt)],
+            lambda raw: parse_array(raw, ClaimItem),
+            schema="ClaimItem",
+        )
+        # One malformed claim (for example a non-numeric year) used to drop
+        # every claim; now only that item is skipped.
+        return [Claim(text=c.text, source_title=c.source_title, source_year=c.source_year or 0,
+                      confidence=c.confidence, flagged=c.flagged) for c in items]
     except Exception as e:
         logger.warning(f"Claim extraction failed: {e}")
 

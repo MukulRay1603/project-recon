@@ -1,11 +1,10 @@
 import logging
-import json
-import re
 from datetime import datetime
 from dotenv import load_dotenv
 from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from src.llm_parsing import ContradictionVerdict, invoke_parsed, parse_object, parse_string_array
 from src.state import ResearchState, Paper, Verdict
 from src.reliability import score_papers
 
@@ -49,6 +48,10 @@ No preamble."""
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _invoke_text(messages) -> str:
+    return get_llm().invoke(messages).content.strip()
+
+
 def _mean_age_months(papers: list[Paper]) -> float:
     """Returns mean age of papers in months."""
     ages = [(CURRENT_YEAR - p.year) * 12 for p in papers if p.year and p.year > 0]
@@ -69,15 +72,14 @@ Abstract: {paper_b.abstract[:400]}
 Does paper B explicitly contradict or supersede paper A?"""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=CONTRADICTION_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if match:
-            data = json.loads(match.group())
-            return bool(data.get("contradicts", False)), data.get("reason", "")
+        verdict = invoke_parsed(
+            _invoke_text,
+            [SystemMessage(content=CONTRADICTION_SYSTEM), HumanMessage(content=prompt)],
+            lambda raw: parse_object(raw, ContradictionVerdict),
+            schema="ContradictionVerdict",
+        )
+        if verdict:
+            return verdict.contradicts, verdict.reason
     except Exception as e:
         logger.warning(f"Contradiction check failed: {e}")
 
@@ -164,15 +166,14 @@ Original questions:
 Output 2 improved search queries as a JSON array."""
 
     try:
-        response = get_llm().invoke([
-            SystemMessage(content=REWRITE_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content.strip()
-        match = re.search(r"\[.*\]", raw, re.DOTALL)
-        if match:
-            questions = json.loads(match.group())
-            return [q for q in questions if isinstance(q, str)][:2]
+        questions = invoke_parsed(
+            _invoke_text,
+            [SystemMessage(content=REWRITE_SYSTEM), HumanMessage(content=prompt)],
+            parse_string_array,
+            schema="StringArray",
+        )
+        if questions:
+            return questions[:2]
     except Exception as e:
         logger.warning(f"Question rewrite failed: {e}")
 
