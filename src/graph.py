@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 
 from dotenv import load_dotenv
@@ -11,6 +12,7 @@ from src.agents.retriever import retriever_node
 from src.agents.synthesizer import synthesizer_node
 from src.memory import init_db, load_session
 from src.state import ResearchState, Verdict
+from src.tracing import traced
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -144,13 +146,13 @@ def build_graph() -> StateGraph:
     graph = StateGraph(ResearchState)
 
     # Add nodes
-    graph.add_node("session_loader", session_loader_node)
-    graph.add_node("planner", planner_node)
-    graph.add_node("retriever", retriever_node)
-    graph.add_node("counter_evidence", counter_evidence_node)
-    graph.add_node("critic", critic_node)
-    graph.add_node("retry_retriever", retry_retriever_node)
-    graph.add_node("synthesizer", synthesizer_node)
+    graph.add_node("session_loader", traced("session_loader", session_loader_node))
+    graph.add_node("planner", traced("planner", planner_node))
+    graph.add_node("retriever", traced("retriever", retriever_node))
+    graph.add_node("counter_evidence", traced("counter_evidence", counter_evidence_node))
+    graph.add_node("critic", traced("critic", critic_node))
+    graph.add_node("retry_retriever", traced("retry_retriever", retry_retriever_node))
+    graph.add_node("synthesizer", traced("synthesizer", synthesizer_node))
 
     # Linear flow: session_loader → planner → retriever → critic
     graph.set_entry_point("session_loader")
@@ -204,7 +206,22 @@ def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchSt
         "calibration_bin": "",
         "latency_ms": 0.0,
         "paper_reliability_scores": {},
+        "citation_check": {},
+        "trace": [],
     }
+
+
+_compiled = None
+_compiled_lock = threading.Lock()
+
+
+def get_graph():
+    """Compile the graph once per process; compiling on every request was wasted work."""
+    global _compiled
+    with _compiled_lock:
+        if _compiled is None:
+            _compiled = build_graph()
+    return _compiled
 
 
 def stream_recon(query: str, session_id: str, decay_config: str = "linear"):
@@ -214,7 +231,7 @@ def stream_recon(query: str, session_id: str, decay_config: str = "linear"):
     is ("__done__", final_state) with latency_ms filled in.
     """
     init_db()
-    graph = build_graph()
+    graph = get_graph()
     state = dict(_initial_state(query, session_id, decay_config))
     start = time.time()
     for update in graph.stream(state, stream_mode="updates"):
@@ -237,7 +254,7 @@ def run_recon(
     """
     init_db()
 
-    graph = build_graph()
+    graph = get_graph()
 
     initial_state = _initial_state(query, session_id, decay_config)
 

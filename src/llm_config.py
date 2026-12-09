@@ -76,6 +76,13 @@ def missing_config_hint() -> str:
     return ""
 
 
+def _callbacks() -> list:
+    # Token usage per pipeline step (src/tracing.py); local only.
+    from src.tracing import USAGE_CALLBACK
+
+    return [USAGE_CALLBACK]
+
+
 def get_chat_model(temperature: float = 0.1):
     """Return a LangChain chat model for the configured provider."""
     name = provider()
@@ -83,7 +90,7 @@ def get_chat_model(temperature: float = 0.1):
     if name == "groq":
         from langchain_groq import ChatGroq
 
-        return ChatGroq(model=model, temperature=temperature,
+        return ChatGroq(model=model, temperature=temperature, callbacks=_callbacks(),
                         timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
     if name == "ollama":
         try:
@@ -92,7 +99,8 @@ def get_chat_model(temperature: float = 0.1):
             raise LLMConfigError("Install langchain-ollama to use RECON_LLM_PROVIDER=ollama") from e
         # reasoning=False keeps "thinking" text out of the reply, since the
         # agents parse the reply as a list or JSON.
-        kwargs = {"model": model, "temperature": temperature, "reasoning": False}
+        kwargs = {"model": model, "temperature": temperature, "reasoning": False,
+                  "callbacks": _callbacks()}
         if os.environ.get("RECON_LLM_BASE_URL"):
             kwargs["base_url"] = os.environ["RECON_LLM_BASE_URL"]
         return ChatOllama(**kwargs)
@@ -100,7 +108,7 @@ def get_chat_model(temperature: float = 0.1):
         from langchain_openai import ChatOpenAI
     except ImportError as e:
         raise LLMConfigError("Install langchain-openai to use RECON_LLM_PROVIDER=openai") from e
-    kwargs = {"model": model, "temperature": temperature,
+    kwargs = {"model": model, "temperature": temperature, "callbacks": _callbacks(),
               "timeout": LLM_TIMEOUT_S, "max_retries": LLM_MAX_RETRIES}
     if os.environ.get("RECON_LLM_BASE_URL"):
         kwargs["base_url"] = os.environ["RECON_LLM_BASE_URL"]

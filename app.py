@@ -191,8 +191,22 @@ def verdict_html(state: dict) -> str:
         f"<span class='rc-meta'>{esc(' · '.join(meta))}</span></div>"
         f"<p>{esc(meaning)}</p>"
         + (f"<div class='rc-sub'>Critic notes</div><p class='rc-mono'>{esc(notes)}</p>" if notes else "")
-        + limit + rw + "</div>"
+        + limit + rw + trace_html(state.get("trace")) + "</div>"
     )
+
+
+def trace_html(trace) -> str:
+    """Per-step time and LLM usage for the finished run."""
+    if not trace:
+        return ""
+    rows = "".join(
+        f"<tr><td>{esc(e.get('node', ''))}</td><td>{e.get('ms', 0) / 1000:.1f} s</td>"
+        f"<td>{e.get('llm_calls', 0)}</td><td>{e.get('input_tokens', 0):,} / {e.get('output_tokens', 0):,}</td></tr>"
+        for e in trace
+    )
+    return ("<div class='rc-sub'>Run details</div><div class='rc-table-wrap'><table class='rc-table'>"
+            "<thead><tr><th>Step</th><th>Time</th><th>LLM calls</th><th>Tokens in / out</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 def _signal(rs) -> str | None:
