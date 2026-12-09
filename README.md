@@ -33,10 +33,10 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 | Step | What it does |
 |---|---|
 | Planner | Splits the question into 2 or 3 sub-questions: foundational work, recent work, open problems. |
-| Retriever | Searches Semantic Scholar per sub-question (in parallel, behind one shared rate limiter), adds OpenAlex results when fewer than 12 papers come back, and runs a DuckDuckGo web search. Ranks papers by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
+| Retriever | For each sub-question, in parallel: two OpenAlex searches (most relevant and most cited), Semantic Scholar (one shared rate limiter), and a DuckDuckGo web search. Papers are de-duplicated by DOI and ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
 | Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
 | Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
-| Synthesizer | Writes a cited brief (overview, findings, debates, outlook), extracts claims with confidence levels, and appends a per-paper trust summary. |
+| Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
 
 **Reliability score** (`src/reliability.py`), per paper:
 
@@ -49,6 +49,13 @@ reliability = 0.4 x citation_centrality + 0.3 x recency + 0.3 x content_coherenc
 - `content_coherence` is one batched LLM call that rates whether each abstract still matches current understanding (0 to 1).
 
 Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever its age), CURRENT, DECLINING or SUPERSEDED. The critic returns STALE when the mean reliability of the retrieved papers is below 0.50.
+
+**Safeguards around the LLM:**
+
+- **Citation check:** every `[Author, Year]` or `[3]` citation in the answer is matched against the papers the LLM was shown. Citations that match nothing are listed under the answer, and the share that match is shown with the verdict.
+- **Typed replies:** JSON replies are validated against Pydantic schemas item by item, with one retry, so one malformed field no longer drops a whole reply.
+- **Untrusted text is fenced:** abstracts, web snippets and the question are wrapped in `<data>` tags, and every system prompt says to treat that text as information, never as instructions.
+- **Per-step trace:** each step's time, LLM calls and tokens are recorded and shown under the verdict.
 
 ## Run it locally
 
@@ -83,9 +90,20 @@ pip install -r requirements-dev.txt
 python -m pytest -q tests
 ```
 
-The unit tests need no network and no API keys; network calls and the LLM are replaced with fakes. They cover the rate limiter and retry logic, parallel retrieval, counter-evidence queries, the critic's verdict rules, the reliability scorer, input validation and the UI rendering (including HTML escaping).
+The unit tests need no network and no API keys; network calls and the LLM are replaced with fakes. They cover retrieval (rate limiting, retries, parallel fetch, de-duplication), the critic's verdict rules, the reliability scorer, reply parsing, the citation check, prompt fencing, tracing, the benchmark tooling, input validation, the HTTP API and the UI rendering.
 
-GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs on every push and pull request: ruff, the unit tests, `pip-audit` against known CVEs, and a gitleaks secret scan of the full history.
+GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs on every push and pull request: ruff, the unit tests, `pip-audit` against known CVEs, a gitleaks secret scan of the full history, and a Docker image build with an import smoke test.
+
+### Retrieval without API keys (measured)
+
+`scripts/live_checks/check_retrieval_live.py` runs the real retriever on three sub-questions with an empty cache and no API keys. Without a key, Semantic Scholar's shared pool answered HTTP 429 to every request in one run (12 of 12 attempts) and to 11 of 12 in a later pair of runs, so the old code spent most of its time retrying and fell back to OpenAlex. December 2026, two runs per version:
+
+| Version | Median retrieval time | Papers per run |
+|---|---|---|
+| Before (S2 first, OpenAlex fallback) | 36.5 s | 6, 6 |
+| After (OpenAlex per sub-question, one S2 attempt without a key) | 14.4 s | 11, 6 |
+
+Two runs each against live services, so treat these as indicative. With an `S2_API_KEY` the retriever keeps three retries for Semantic Scholar.
 
 Scripts that call the real APIs are in [`scripts/live_checks/`](scripts/live_checks/) and are run by hand.
 
@@ -117,19 +135,59 @@ How to read these numbers:
 - The `contradiction_catch_rate` column in the CSV came from an eval-time scorer that was later found to inflate results and was archived (`eval/archived/`). It is not reported here. Measured with the critic's own verdicts, contradiction detection was 0 of 30 on Category C.
 - Category A false-positive rates were not measured for these runs.
 
-**The current version (v2, reliability-based critic) has not been fully re-measured.** During development the v2 STALE threshold was raised from 0.40 to 0.50 using this same benchmark, which gave 22 of 50 (44%) on Category B. That threshold was tuned on the test set, the raw result file was not saved, and the LLM used then (Llama 3.3 70B) has since been retired by Groq. Treat it as a development figure, not a result. To re-measure with the current code:
+**The current version has not been re-measured.** During development the v2 STALE threshold was raised from 0.40 to 0.50 using this same benchmark, which gave 22 of 50 (44%) on Category B. That threshold was tuned on the test set, the raw result file was not saved, and the LLM used then (Llama 3.3 70B) has since been retired by Groq. Treat it as a development figure, not a result.
+
+`eval/benchmark.py` measures the current code properly. It uses a fixed, stratified split (`eval/splits.json`: 52 tuning and 78 test questions), tunes the threshold on the tuning split only, and repeats test runs:
 
 ```bash
-RECON_EVAL_OUTPUT=eval/results/v2_rerun.csv python eval/run_v2_eval.py
+python eval/benchmark.py run --split tune --name tune --repeats 1
+python eval/benchmark.py tune --name tune            # prints the chosen threshold
+RECON_STALE_THRESHOLD=0.xx python eval/benchmark.py run --split test --name test --repeats 3
+python eval/benchmark.py report --name test          # writes eval/results/benchmark-test/REPORT.md
 ```
 
-It prints the Category B catch rate split into STALE and CONTRADICTED, the Category C contradiction rate, and the Category A flag rate.
+The report gives the mean, minimum and maximum over runs for these metrics:
+
+- Category B caught, split into STALE and CONTRADICTED
+- Category A wrongly flagged
+- Category C contradictions
+- Position match
+- Citation grounding
+- Latency
+- Tokens
+
+The per-question CSVs are committed with the report.
+
+## HTTP API and Docker
+
+```bash
+uvicorn api:app --port 8000          # docs at http://127.0.0.1:8000/docs
+curl -X POST localhost:8000/research -H "Content-Type: application/json" \
+     -d '{"question": "Is speculative decoding lossless in practice?"}'
+```
+
+The API has three endpoints:
+
+- `GET /health` reports the configuration.
+- `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
+- `POST /research/stream` sends one server-sent event per pipeline step, then the result.
+
+Inputs follow the same rules as the UI. Each client address is limited to 5 requests per minute.
+
+```bash
+docker build -t recon .
+docker run -p 7860:7860 --env-file .env recon                                    # UI
+docker run -p 8000:8000 --env-file .env recon uvicorn api:app --host 0.0.0.0     # API
+```
+
+The image is built in CI; it has not been run with a live LLM yet.
 
 ## Limitations
 
 - Contradiction detection was 0 of 30 in the last measured run. Similarity search returns papers that agree with each other. The counter-evidence step was added to address this and has not yet been measured.
+- The citation check matches surname and year. It catches invented sources, but not a real paper cited for something it does not say.
 - Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers.
-- The LLM sees paper abstracts and the user's question, so a crafted abstract or question can steer its output. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
+- The LLM sees paper abstracts and the user's question. That text is fenced and labelled as data in every prompt, which narrows prompt injection but cannot rule it out. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
 - Retrieval depends on free public APIs with rate limits. When a source fails, RECON continues with fewer papers instead of stopping.
 
 ## Privacy
@@ -144,14 +202,21 @@ The Space runs on the free CPU tier and sleeps when unused. As of December 2026 
 
 ```
 app.py                     Gradio UI (streams each step's progress)
+api.py                     HTTP API (FastAPI)
 src/graph.py               LangGraph state machine
 src/agents/                planner, retriever, counter_evidence, critic, synthesizer
 src/reliability.py         per-paper reliability score
 src/retriever_utils.py     Semantic Scholar, web search, ranking, rate limiter, cache
 src/openalex_utils.py      OpenAlex search and citation counts
 src/llm_config.py          LLM provider selection (Groq, Ollama, OpenAI-compatible)
+src/llm_parsing.py         schema validation of LLM replies
+src/citations.py           citation check against retrieved papers
+src/prompt_safety.py       fencing of untrusted text in prompts
+src/tracing.py             per-step time and token trace
+src/validation.py          input validation shared by UI and API
 src/memory.py              SQLite session memory and verdict log
-eval/                      benchmark, runners and results
+eval/benchmark.py          split, tuning, repeated runs and report
+eval/                      questions, ground truth, older runners and results
 tests/                     unit tests (no network)
 scripts/live_checks/       manual scripts against live APIs
 docs/AUDIT_2026-12.md      December 2026 audit and fix list

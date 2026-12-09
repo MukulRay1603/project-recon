@@ -159,8 +159,9 @@ def _default_s2_interval() -> float:
 
 S2_RATE_LIMITER = RateLimiter(_default_s2_interval())
 S2_TIMEOUT = float(os.getenv("S2_TIMEOUT", "15"))
-# Without a key the shared public pool is often saturated: in two live runs
-# 12 of 12 and 11 of 12 attempts got 429, and retries only added time. So
+# Without a key the shared public pool is often saturated: in one live run
+# all 12 attempts got 429, in a later pair of runs 11 of 12, and retries
+# only added time. So
 # without a key S2 gets a single attempt; OpenAlex carries retrieval.
 # With a key, keep the longer retry budget.
 S2_MAX_RETRIES = int(os.getenv("S2_MAX_RETRIES", "3" if os.getenv("S2_API_KEY") else "0"))

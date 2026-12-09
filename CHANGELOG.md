@@ -11,6 +11,15 @@
 - README rewritten to report only results backed by files in the repo; private planning notes removed from the tree.
 - Not re-measured: the 130-question benchmark (needs an LLM key).
 
+### December 2026, second pass
+- Retrieval works without API keys: OpenAlex (relevance and most-cited lists) for every sub-question, real similarity scores for OpenAlex papers, DOI de-duplication across sources, one Semantic Scholar attempt without a key, web search region fixed. Live median retrieval 36.5 s to 14.4 s (2 runs each).
+- Citation check of every answer against the papers the LLM was shown.
+- Pydantic validation of LLM JSON replies, item by item, with one retry.
+- Untrusted text fenced in `<data>` tags in every prompt.
+- Per-step time and token trace in state and the UI; graph compiled once per process.
+- `eval/benchmark.py`: stratified tuning/test split, offline threshold tuning, repeated runs, report with mean and range.
+- HTTP API (FastAPI) with rate limiting, Dockerfile, Docker build in CI.
+
 ### Phase 2: Edge Reliability Scoring + OpenAlex Augmentation
 - 2.1: Created src/openalex_utils.py
   - `search_openalex(query, max_results=5)`: keyword search, returns Paper-compatible dicts
