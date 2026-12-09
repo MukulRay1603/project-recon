@@ -3,8 +3,7 @@ import json
 import re
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
-from src.llm_config import LLM_TIMEOUT_S, LLM_MAX_RETRIES
+from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Verdict
@@ -14,13 +13,13 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 CURRENT_YEAR = datetime.now().year
-_llm: ChatGroq | None = None
+_llm = None
 
 
-def get_llm() -> ChatGroq:
+def get_llm():
     global _llm
     if _llm is None:
-        _llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.1, timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
+        _llm = get_chat_model(temperature=0.1)
     return _llm
 
 
@@ -103,6 +102,14 @@ def _detect_contradictions(papers: list[Paper]) -> list[tuple[str, str, str]]:
                 logger.info(f"Contradiction: '{older.title[:40]}' vs '{newer.title[:40]}'")
 
     return contradictions
+
+
+# STALE fires when the mean edge-reliability score of the retrieved papers is
+# below this value. It was tuned on the same 130-question benchmark it is
+# reported on (0.40 -> 0.50), so treat benchmark recall as optimistic.
+STALE_RELIABILITY_THRESHOLD = 0.50
+# Used only when reliability scoring fails entirely (v1 behaviour).
+STALE_AGE_MONTHS_FALLBACK = 24
 
 
 # How many supporting / opposing papers to pair in the counter-evidence check.
@@ -239,10 +246,14 @@ def critic_node(state: ResearchState) -> ResearchState:
     # v2: STALE = low reliability across retrieved papers (not just mean age)
     if reliability_scores:
         mean_reliability = sum(rs.score for rs in reliability_scores.values()) / len(reliability_scores)
-        is_stale = mean_reliability < 0.50
+        is_stale = mean_reliability < STALE_RELIABILITY_THRESHOLD
+        stale_reason = (f"mean reliability {mean_reliability:.2f} < {STALE_RELIABILITY_THRESHOLD:.2f} "
+                        f"threshold, mean age {mean_age:.0f} months")
     else:
         # fallback to v1 age threshold if scorer failed
-        is_stale = mean_age > 24
+        is_stale = mean_age > STALE_AGE_MONTHS_FALLBACK
+        stale_reason = (f"reliability scores unavailable; mean age {mean_age:.0f} months > "
+                        f"{STALE_AGE_MONTHS_FALLBACK} month fallback threshold")
 
     contradictions = _detect_contradictions(papers)
     # v2.1: also check against papers found by the counter-evidence search.
@@ -259,7 +270,7 @@ def critic_node(state: ResearchState) -> ResearchState:
     if is_contradicted and is_stale:
         verdict = Verdict.CONTRADICTED
         contradiction_details = "; ".join(f"'{c[0]}' vs '{c[1]}': {c[2]}" for c in contradictions)
-        notes = f"CONTRADICTED (also stale, mean age {mean_age:.0f} months). Contradictions found: {contradiction_details}"
+        notes = f"CONTRADICTED (also stale: {stale_reason}). Contradictions found: {contradiction_details}"
         strategy = "probe_contradiction"
     elif is_contradicted:
         verdict = Verdict.CONTRADICTED
@@ -268,7 +279,7 @@ def critic_node(state: ResearchState) -> ResearchState:
         strategy = "probe_contradiction"
     elif is_stale:
         verdict = Verdict.STALE
-        notes = f"Evidence is stale (mean age {mean_age:.0f} months > 24 month threshold)"
+        notes = f"Evidence is stale ({stale_reason})"
         strategy = "recent"
     else:
         # PASS — all checks clear

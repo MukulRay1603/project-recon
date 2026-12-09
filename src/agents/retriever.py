@@ -28,18 +28,20 @@ def _to_search_query(question: str) -> str:
     Strips question words and keeps the core noun phrases.
     """
     import re
-    # Remove question words and common filler
+    # Remove question words and common filler. Matching is on whole words
+    # only: the earlier substring version turned "whether" into "whe" and
+    # "there" into "re", which degraded the Semantic Scholar query.
     stopwords = [
         "what are", "what is", "how does", "how do", "why is", "why are",
         "when did", "where is", "which are", "tell me about",
         "foundational papers on", "recent advances in", "open challenges in",
         "the current state of", "published in", "for llms", "in llms",
         "papers on", "research on", "advances in", "challenges in",
-        "were", "was", "the", "a ", "an ", "in ", "of ", "for ", "on ",
+        "were", "was", "the", "a", "an", "in", "of", "for", "on",
     ]
     q = question.lower().strip().rstrip("?")
     for sw in stopwords:
-        q = q.replace(sw, " ")
+        q = re.sub(rf"\b{re.escape(sw)}\b", " ", q)
     # Collapse whitespace
     q = re.sub(r"\s+", " ", q).strip()
     # Cap at 6 words

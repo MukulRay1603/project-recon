@@ -24,7 +24,6 @@ Dominant signal labels (for explainability in synthesizer output):
 
 import math
 import logging
-import os
 from dataclasses import dataclass
 from typing import Optional
 import json
@@ -32,9 +31,11 @@ import re
 
 logger = logging.getLogger(__name__)
 
-from src.llm_config import LLM_TIMEOUT_S, LLM_MAX_RETRIES  # noqa: E402
+from datetime import datetime  # noqa: E402
 
-CURRENT_YEAR = 2026
+from src.llm_config import get_chat_model  # noqa: E402
+
+CURRENT_YEAR = datetime.now().year
 
 # Reliability thresholds
 THRESHOLD_FOUNDATIONAL_RELIABILITY = 0.70
@@ -125,16 +126,9 @@ Papers to assess:
 Return ONLY the JSON array."""
 
     try:
-        from langchain_groq import ChatGroq
         from langchain_core.messages import SystemMessage, HumanMessage
 
-        llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
-            temperature=0.1,
-            api_key=os.environ.get("GROQ_API_KEY"),
-            timeout=LLM_TIMEOUT_S,
-            max_retries=LLM_MAX_RETRIES,
-        )
+        llm = get_chat_model(temperature=0.1)
         response = llm.invoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt),
@@ -147,9 +141,19 @@ Return ONLY the JSON array."""
             data = json.loads(match.group())
             scores = [0.5] * len(papers)  # default
             for item in data:
-                idx = int(item.get("paper_index", 0)) - 1  # 1-indexed in prompt
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    idx = int(item.get("paper_index", 0)) - 1
+                except (TypeError, ValueError):
+                    continue  # 1-indexed in prompt
                 if 0 <= idx < len(papers):
-                    scores[idx] = float(item.get("coherence", 0.5))
+                    try:
+                        value = float(item.get("coherence", 0.5))
+                    except (TypeError, ValueError):
+                        value = 0.5
+                    # LLM output is untrusted: clamp to the documented [0, 1] range.
+                    scores[idx] = min(1.0, max(0.0, value))
             return scores
 
     except Exception as e:

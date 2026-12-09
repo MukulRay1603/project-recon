@@ -44,20 +44,25 @@ _CACHE_DIR = os.environ.get(
 os.makedirs(_CACHE_DIR, exist_ok=True)
 
 def _cache_key(text: str) -> str:
-    return hashlib.md5(text.encode()).hexdigest()
+    # Cache file name only, not a security use of MD5.
+    return hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 def _cache_get(key: str) -> Optional[list]:
     path = os.path.join(_CACHE_DIR, f"{key}.json")
     if os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            # A corrupt cache entry should cost one refetch, not crash the run.
+            logger.warning(f"Ignoring unreadable cache file {path}: {e}")
     return None
 
 def _cache_set(key: str, data: list) -> None:
     path = os.path.join(_CACHE_DIR, f"{key}.json")
     # Write-then-rename so a parallel reader never sees a half-written file.
     tmp = f"{path}.{os.getpid()}.{id(data)}.tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
     os.replace(tmp, path)
 
