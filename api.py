@@ -9,9 +9,14 @@ Endpoints
   POST /research          run the pipeline, return the result as JSON
   POST /research/stream   same, as server-sent events, one per pipeline step
 
-The same input rules as the UI apply (src/validation.py). A small in-memory
-rate limit per client address protects the free LLM quota; put a real
-gateway in front for anything larger than a demo.
+The same input rules as the UI apply (src/validation.py). Three in-memory
+limits protect a free deployment:
+  per client       RATE_LIMIT questions per RATE_WINDOW_S seconds
+  whole server     RECON_DAILY_LIMIT questions per UTC day (default 100), so
+                   one busy day cannot use up the free LLM quota
+  at the same time RECON_MAX_CONCURRENT runs (default 2), so a small
+                   instance does not run out of memory
+Put a real gateway in front for anything larger than a demo.
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
@@ -61,6 +67,80 @@ class RateLimiter:
 
 
 limiter = RateLimiter()
+
+
+class DailyBudget:
+    """Questions accepted per UTC day, for the whole server."""
+
+    def __init__(self, limit: int, today=lambda: datetime.now(timezone.utc).date()):
+        self.limit, self.today = limit, today
+        self._day, self._used = None, 0
+        self._lock = threading.Lock()
+
+    def take(self) -> bool:
+        with self._lock:
+            day = self.today()
+            if day != self._day:
+                self._day, self._used = day, 0
+            if self._used >= self.limit:
+                return False
+            self._used += 1
+            return True
+
+    def remaining(self) -> int:
+        with self._lock:
+            if self.today() != self._day:
+                return self.limit
+            return max(0, self.limit - self._used)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, default)))
+    except ValueError:
+        return default
+
+
+budget = DailyBudget(_env_int("RECON_DAILY_LIMIT", 100))
+_slots = threading.BoundedSemaphore(_env_int("RECON_MAX_CONCURRENT", 2))
+
+
+class RunSlot:
+    """One of the RECON_MAX_CONCURRENT run slots; 503 if all are taken.
+
+    release() is safe to call more than once. A slot that is never released
+    explicitly (for example a stream the client dropped before it started) is
+    released when the object is garbage collected, so slots cannot leak."""
+
+    def __init__(self) -> None:
+        if not _slots.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="The server is busy with other questions. "
+                                                        "Try again in a minute.",
+                                headers={"Retry-After": "60"})
+        self._held = True
+        self._lock = threading.Lock()
+
+    def release(self) -> None:
+        with self._lock:
+            if self._held:
+                self._held = False
+                _slots.release()
+
+    def __enter__(self) -> RunSlot:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.release()
+
+    def __del__(self) -> None:
+        if getattr(self, "_held", False):
+            self.release()
+
+
+def take_budget() -> None:
+    if not budget.take():
+        raise HTTPException(status_code=429, detail="The daily demo limit is reached. Try again tomorrow "
+                                                    "(the limit resets at 00:00 UTC).")
 
 
 def client_key(request: Request) -> str:
@@ -160,7 +240,8 @@ def health() -> dict:
         provider, model = llm_config.provider(), llm_config.model_name()
     except llm_config.LLMConfigError:
         provider, model = "invalid", ""
-    return {"status": "ok", "llm_configured": llm_config.llm_configured(), "provider": provider, "model": model}
+    return {"status": "ok", "llm_configured": llm_config.llm_configured(), "provider": provider, "model": model,
+            "daily_remaining": budget.remaining()}
 
 
 def _stream_fn():
@@ -173,12 +254,14 @@ def research(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_f
     query, session_id, decay = _checked(req)
     check_rate(request)  # after validation, so rejected input does not use up the quota
     state: dict = {}
-    try:
-        for node, state in stream_fn(query=query, session_id=session_id, decay_config=decay):
-            pass
-    except Exception:
-        logger.exception("Pipeline error")
-        raise HTTPException(status_code=502, detail="The pipeline failed. Check the server log.")
+    with RunSlot():
+        take_budget()  # only counted once a slot is free, so a busy reply costs nothing
+        try:
+            for node, state in stream_fn(query=query, session_id=session_id, decay_config=decay):
+                pass
+        except Exception:
+            logger.exception("Pipeline error")
+            raise HTTPException(status_code=502, detail="The pipeline failed. Check the server log.")
     return result_json(state)
 
 
@@ -186,6 +269,14 @@ def research(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_f
 def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_fn)) -> StreamingResponse:
     query, session_id, decay = _checked(req)
     check_rate(request)
+    # Take the slot now so a busy server answers 503 before the stream starts;
+    # the generator releases it when the stream ends or the client leaves.
+    slot = RunSlot()
+    try:
+        take_budget()
+    except HTTPException:
+        slot.release()
+        raise
 
     def events():
         try:
@@ -200,5 +291,7 @@ def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_s
         except Exception:
             logger.exception("Pipeline error")
             yield "event: error\ndata: {\"detail\": \"The pipeline failed.\"}\n\n"
+        finally:
+            slot.release()
 
     return StreamingResponse(events(), media_type="text/event-stream")

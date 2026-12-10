@@ -17,3 +17,7 @@ services:
         sync: false
       - key: RECON_TRUST_PROXY
         value: "1"
+      - key: RECON_DAILY_LIMIT
+        value: "100"
+      - key: RECON_MAX_CONCURRENT
+        value: "2"

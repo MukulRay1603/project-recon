@@ -60,15 +60,24 @@
   }
 
   // --- server status ---
-  async function health() {
+  // A free host puts the server to sleep when idle; the first request wakes
+  // it, which can take a minute. Keep checking for a while before giving up.
+  async function health(attempt = 0) {
     const el = $("status");
     try {
       const r = await fetch(`${API}/health`);
+      if (!r.ok) throw new Error(String(r.status));
       const h = await r.json();
-      if (h.llm_configured) { el.textContent = `Ready: ${h.model || h.provider}`; el.className = "status ok"; }
-      else { el.textContent = "Language model not configured"; el.className = "status bad"; }
+      if (!h.llm_configured) { el.textContent = "Language model not configured"; el.className = "status bad"; }
+      else if (h.daily_remaining === 0) { el.textContent = "Daily demo limit reached. Try again tomorrow."; el.className = "status bad"; }
+      else { el.textContent = `Ready: ${h.model || h.provider}`; el.className = "status ok"; }
     } catch {
-      el.textContent = "Server not reachable (it may be waking up)"; el.className = "status bad";
+      if (attempt < 9) {
+        el.textContent = "Waking up the server. This can take up to a minute."; el.className = "status";
+        setTimeout(() => health(attempt + 1), 10000);
+      } else {
+        el.textContent = "Server not reachable. Try reloading the page later."; el.className = "status bad";
+      }
     }
   }
 

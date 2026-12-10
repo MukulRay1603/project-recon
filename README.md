@@ -8,7 +8,7 @@ Standard retrieval-augmented generation (RAG) ranks papers by similarity to the 
 
 - **Live demo:** not deployed yet (see [Deployment](#deployment))
 - **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
-- **Version 1:** the original Gradio app is kept on the [`legacy-v1` branch](https://github.com/MukulRay1603/project-recon/tree/legacy-v1).
+- **Version 1:** the original Gradio app and earlier work branches are archived in a private repository.
 
 ## How it works
 
@@ -162,7 +162,15 @@ curl -X POST localhost:8000/research -H "Content-Type: application/json" \
 - `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
 - `POST /research/stream` sends one server-sent event per pipeline step, then the result.
 
-Inputs follow the same rules as the UI. Each client address is limited to 5 accepted requests per minute (in memory, per process). Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the limit uses the forwarded client address.
+Inputs follow the same rules as the UI. Three in-memory limits (per process) keep a free deployment within its LLM quota and memory:
+
+| Limit | Default | Setting | Reply when reached |
+| --- | --- | --- | --- |
+| Per client address | 5 questions a minute | | 429 |
+| Whole server | 100 questions a day (UTC) | `RECON_DAILY_LIMIT` | 429 until 00:00 UTC |
+| Running at once | 2 | `RECON_MAX_CONCURRENT` | 503 with `Retry-After: 60` |
+
+Rejected input and busy replies do not count toward the daily limit. `/health` reports `daily_remaining`. Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the per-client limit uses the forwarded client address.
 
 ```bash
 docker build -t recon .

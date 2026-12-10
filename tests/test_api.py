@@ -23,6 +23,7 @@ def client(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "dummy")
     monkeypatch.delenv("RECON_LLM_PROVIDER", raising=False)
     monkeypatch.setattr(api, "limiter", api.RateLimiter(limit=100))
+    monkeypatch.setattr(api, "budget", api.DailyBudget(1000))
     api.app.dependency_overrides[api._stream_fn] = lambda: fake_stream
     yield TestClient(api.app)
     api.app.dependency_overrides.clear()
@@ -104,3 +105,41 @@ def test_client_key_uses_proxy_hop_not_client_header(monkeypatch):
     assert api.client_key(req) == "10.0.0.1"
     monkeypatch.setenv("RECON_TRUST_PROXY", "1")
     assert api.client_key(req) == "203.0.113.7"
+
+
+def test_daily_budget_blocks_then_resets_next_day(monkeypatch, client):
+    day = ["2026-12-09"]
+    monkeypatch.setattr(api, "budget", api.DailyBudget(2, today=lambda: day[0]))
+    codes = [client.post("/research", json={"question": "q"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert client.get("/health").json()["daily_remaining"] == 0
+    day[0] = "2026-12-10"
+    assert client.post("/research", json={"question": "q"}).status_code == 200
+
+
+def test_invalid_input_does_not_use_budget(monkeypatch, client):
+    monkeypatch.setattr(api, "budget", api.DailyBudget(1))
+    assert client.post("/research", json={"question": "   "}).status_code == 400
+    assert api.budget.remaining() == 1
+
+
+def test_busy_server_answers_503_and_frees_slots(monkeypatch, client):
+    import threading
+    monkeypatch.setattr(api, "_slots", threading.BoundedSemaphore(1))
+    held = api.RunSlot()
+    r = client.post("/research/stream", json={"question": "q"})
+    assert r.status_code == 503 and r.headers["retry-after"] == "60"
+    assert api.budget.remaining() == 1000  # a busy reply costs no budget
+    held.release()
+    held.release()  # releasing twice is harmless
+    assert client.post("/research/stream", json={"question": "q"}).status_code == 200
+    assert client.post("/research", json={"question": "q"}).status_code == 200  # slot came back
+
+
+def test_dropped_slot_is_released_on_garbage_collection(monkeypatch):
+    import gc
+    import threading
+    monkeypatch.setattr(api, "_slots", threading.BoundedSemaphore(1))
+    api.RunSlot()  # never released explicitly
+    gc.collect()
+    api.RunSlot().release()
