@@ -143,3 +143,24 @@ def test_dropped_slot_is_released_on_garbage_collection(monkeypatch):
     api.RunSlot()  # never released explicitly
     gc.collect()
     api.RunSlot().release()
+
+
+def test_papers_carry_reader_fields(client):
+    paper = client.post("/research", json={"question": "q"}).json()["papers"][0]
+    assert paper["abstract"] == "a"
+    assert paper["links"]["doi"] == "https://doi.org/10.1/x"
+    assert paper["links"]["scholar"].startswith("https://scholar.google.com/scholar?q=")
+
+
+def test_paper_links_only_from_known_ids():
+    from src.state import Paper
+    oa = Paper(title="T", abstract="", year=2020, citation_count=0,
+               paper_id="openalex:https://openalex.org/W123", source="openalex")
+    s2 = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="abc123", source="semantic_scholar")
+    assert api.paper_links(oa)["openalex"] == "https://openalex.org/W123" and "doi" not in api.paper_links(oa)
+    assert api.paper_links(s2)["semantic_scholar"] == "https://www.semanticscholar.org/paper/abc123"
+
+
+def test_web_result_drops_non_http_urls():
+    from src.state import WebResult
+    assert api._web(WebResult(url="javascript:alert(1)", snippet="", title="x"))["url"] == ""

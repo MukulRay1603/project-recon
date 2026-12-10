@@ -5,89 +5,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RECON: research with stale-evidence checks</title>
 <meta name="description" content="Ask a machine learning research question. RECON finds papers, checks whether the evidence is current or contested, and writes a cited answer.">
+<meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
 <header class="top">
-  <div class="wrap">
-    <h1>RECON</h1>
+  <div class="wrap top-row">
+    <a class="brand" href="./">RECON</a>
     <p class="tag">Asks the literature, then checks whether the answer is still true.</p>
-    <span id="status" class="status" aria-live="polite">Checking server...</span>
+    <span id="status" class="status" aria-live="polite">Checking server</span>
+    <a class="gh" href="https://github.com/MukulRay1603/project-recon">Source</a>
   </div>
 </header>
 
 <main class="wrap">
   <form id="ask" class="ask" autocomplete="off">
-    <label for="q" class="sr">Research question</label>
+    <label for="q" class="ask-label">Research question</label>
     <textarea id="q" name="q" rows="2" maxlength="500" required
-      placeholder="For example: Is batch normalization still needed in modern transformers?"></textarea>
-    <div class="row">
-      <label class="decay">Recency weighting
+      placeholder="Is batch normalization still needed in modern transformers?"></textarea>
+    <div class="ask-bar">
+      <label class="field">Weight recent papers
         <select id="decay">
-          <option value="linear" selected>Linear</option>
-          <option value="log">Logarithmic</option>
-          <option value="none">None</option>
+          <option value="linear" selected>Linearly</option>
+          <option value="log">Logarithmically</option>
+          <option value="none">Not at all</option>
         </select>
       </label>
-      <span id="count" class="muted">0 / 500</span>
-      <button id="go" type="submit">Research</button>
+      <span id="count" class="muted count">0 / 500</span>
+      <span class="muted hint">Ctrl + Enter</span>
+      <button id="go" class="btn primary" type="submit">Research</button>
     </div>
-    <div class="examples">
-      <span class="muted">Try:</span>
-      <button type="button" class="ex">Is speculative decoding lossless in practice?</button>
-      <button type="button" class="ex">Does dropout still help when training large language models?</button>
-      <button type="button" class="ex">Are LSTMs still competitive with transformers for time series?</button>
+    <div class="examples" aria-label="Example questions">
+      <button type="button" class="chip ex">Is speculative decoding lossless in practice?</button>
+      <button type="button" class="chip ex">Does dropout still help when training large language models?</button>
+      <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
     </div>
   </form>
 
-  <section id="progress" class="card hidden" aria-live="polite">
-    <h2>Progress</h2>
-    <ol id="steps" class="steps"></ol>
+  <section id="progress" class="progress hidden" aria-live="polite" aria-label="Progress">
+    <ol id="steps" class="stepper"></ol>
+    <p id="step-now" class="muted step-now"></p>
   </section>
 
-  <section id="error" class="card bad hidden" role="alert"></section>
+  <section id="error" class="alert hidden" role="alert"></section>
 
   <section id="result" class="hidden">
-    <div id="verdict" class="card verdict"></div>
-    <div class="grid">
-      <article class="card answer">
-        <h2>Answer</h2>
-        <div id="answer" class="md"></div>
-      </article>
-      <aside class="side">
-        <div class="card">
-          <h2>Papers <span id="paper-count" class="muted"></span></h2>
-          <ul id="papers" class="papers"></ul>
+    <div id="verdict" class="verdict"></div>
+
+    <figure class="timeline-box">
+      <figcaption class="tl-head">
+        <span class="tl-title">Evidence by year</span>
+        <span id="legend" class="legend"></span>
+      </figcaption>
+      <div id="timeline" class="timeline" role="group" aria-label="Papers by publication year. Select a paper to read it."></div>
+    </figure>
+
+    <div class="cols">
+      <article class="answer-col">
+        <div class="answer-head">
+          <h2>Answer</h2>
+          <div class="actions">
+            <button id="copy" type="button" class="btn">Copy answer</button>
+            <button id="download" type="button" class="btn">Download Markdown</button>
+          </div>
         </div>
-        <div class="card">
-          <h2>Claims</h2>
-          <ul id="claims" class="claims"></ul>
-        </div>
-        <details class="card">
+        <div id="answer" class="prose"></div>
+        <details class="run">
           <summary>Run details</summary>
           <table id="trace" class="trace"></table>
         </details>
+      </article>
+
+      <aside class="sources" aria-label="Sources">
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab" data-tab="papers" aria-selected="true">Papers <span id="n-papers"></span></button>
+          <button role="tab" class="tab" data-tab="counter" aria-selected="false">Counter-evidence <span id="n-counter"></span></button>
+          <button role="tab" class="tab" data-tab="web" aria-selected="false">Web <span id="n-web"></span></button>
+          <button role="tab" class="tab" data-tab="claims" aria-selected="false">Claims <span id="n-claims"></span></button>
+        </div>
+        <div id="list-tools" class="list-tools">
+          <div id="filters" class="filters" aria-label="Filter by label"></div>
+          <label class="field small">Sort
+            <select id="sort">
+              <option value="rank">Relevance</option>
+              <option value="year">Newest</option>
+              <option value="cites">Most cited</option>
+              <option value="rel">Reliability</option>
+            </select>
+          </label>
+        </div>
+        <ul id="list" class="list" role="tabpanel"></ul>
       </aside>
     </div>
   </section>
 
-  <section class="card how">
+  <section class="how">
     <h2>How it works</h2>
     <ol>
-      <li><b>Plan:</b> the question is split into three sub-questions.</li>
-      <li><b>Retrieve:</b> OpenAlex, Semantic Scholar and a web search, ranked by similarity, recency and citations.</li>
-      <li><b>Counter-evidence:</b> a separate search for critiques and failed replications.</li>
-      <li><b>Critic:</b> each paper gets a reliability score; the critic returns PASS, STALE, CONTRADICTED or INSUFFICIENT and retries the search if needed.</li>
-      <li><b>Answer:</b> a cited summary, with every citation checked against the papers actually retrieved.</li>
+      <li><b>Plan.</b> The question is split into three sub-questions.</li>
+      <li><b>Search.</b> OpenAlex, Semantic Scholar and a web search, ranked by similarity, recency and citations.</li>
+      <li><b>Counter-evidence.</b> A separate search for critiques and failed replications.</li>
+      <li><b>Critique.</b> Each paper gets a reliability score. The critic returns PASS, STALE, CONTRADICTED or INSUFFICIENT and searches again if needed.</li>
+      <li><b>Write.</b> A cited summary, with every citation checked against the papers actually retrieved.</li>
     </ol>
-    <p class="muted">A run takes 30 to 90 seconds. Answers come from a language model and can be wrong; check the cited papers.
-      <a href="https://github.com/MukulRay1603/project-recon">Source code and evaluation</a>.</p>
+    <p class="muted">A run takes 30 to 90 seconds. Answers come from a language model and can be wrong, so check the cited papers.</p>
   </section>
 </main>
 
 <footer class="wrap muted foot">
   RECON v2, open source. Questions are sent to the configured language model provider and kept in the server's session log, which is wiped when the server restarts. Do not enter private information.
 </footer>
+
+<dialog id="reader" class="reader" aria-labelledby="r-title">
+  <div class="r-bar">
+    <button id="r-prev" type="button" class="btn icon" aria-label="Previous paper">&#8249;</button>
+    <span id="r-pos" class="muted"></span>
+    <button id="r-next" type="button" class="btn icon" aria-label="Next paper">&#8250;</button>
+    <button id="r-close" type="button" class="btn icon close" aria-label="Close">&#215;</button>
+  </div>
+  <div id="r-body" class="r-body"></div>
+</dialog>
+
 <script src="static/app.js"></script>
 </body>
 </html>

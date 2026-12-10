@@ -31,6 +31,10 @@ class CitationReport:
     total: int = 0
     grounded: int = 0
     ungrounded: list[str] = field(default_factory=list)
+    # Grounded citation text -> the source it points to: "P3" is the third
+    # paper shown to the model, "W1" the first web result. Used by the web
+    # page to open the cited paper.
+    links: dict[str, str] = field(default_factory=dict)
 
     @property
     def grounded_rate(self) -> float | None:
@@ -38,7 +42,8 @@ class CitationReport:
 
     def as_dict(self) -> dict:
         return {"total": self.total, "grounded": self.grounded,
-                "ungrounded": list(self.ungrounded), "grounded_rate": self.grounded_rate}
+                "ungrounded": list(self.ungrounded), "grounded_rate": self.grounded_rate,
+                "links": dict(self.links)}
 
 
 def _fold(text: str) -> str:
@@ -87,10 +92,10 @@ def check_citations(text: str, papers: list, web_results: list | None = None,
     """
     shown = list(papers or [])[:paper_window]
     shown_web = list(web_results or [])[:web_window]
-    known = set()
-    for p in shown:
+    known: dict[tuple[str, int], int] = {}
+    for i, p in enumerate(shown, 1):
         for author in (p.authors or []):
-            known.add((_surname(author), int(p.year or 0)))
+            known.setdefault((_surname(author), int(p.year or 0)), i)
 
     report = CitationReport()
     for match in _BRACKET_RE.finditer(text or ""):
@@ -103,6 +108,7 @@ def check_citations(text: str, papers: list, web_results: list | None = None,
                 report.total += 1
                 if 1 <= n <= len(shown):
                     report.grounded += 1
+                    report.links[str(n)] = f"P{n}"
                 else:
                     report.ungrounded.append(str(n))
             continue
@@ -114,15 +120,18 @@ def check_citations(text: str, papers: list, web_results: list | None = None,
                 n = int(idx.group("n"))
                 limit = len(shown_web) if idx.group("web") else len(shown)
                 ok = 1 <= n <= limit
+                target = f"{'W' if idx.group('web') else 'P'}{n}"
             else:
                 ay = _AUTHOR_YEAR_RE.match(part)
                 surname = _cited_surname(ay.group("who")) if ay else None
                 if not surname:
                     continue  # not a citation, e.g. "[optional]" or "[ICLR 2021]"
-                ok = (surname, int(ay.group("year"))) in known
+                hit = known.get((surname, int(ay.group("year"))))
+                ok, target = hit is not None, f"P{hit}"
             report.total += 1
             if ok:
                 report.grounded += 1
+                report.links[part] = target
             else:
                 report.ungrounded.append(part)
     return report

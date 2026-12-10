@@ -41,3 +41,10 @@ def test_note_lists_each_ungrounded_citation_once():
     r = check_citations("[Smith, 2021] and again [Smith, 2021]", PAPERS)
     note = citation_note(r)
     assert "2 of 2 citations" in note and note.count("[Smith, 2021]") == 1
+
+
+def test_grounded_citations_link_to_their_source():
+    web = [WebResult(url="u", snippet="s", title="t")]
+    text = "A [Vaswani et al., 2017]. B [Muller, 2023]. C [2], [1, 2] and [W1]. D [Smith, 2020]."
+    links = check_citations(text, PAPERS, web).links
+    assert links == {"Vaswani et al., 2017": "P1", "Muller, 2023": "P2", "2": "P2", "1": "P1", "W1": "W1"}

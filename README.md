@@ -45,6 +45,17 @@ Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever
 - **Untrusted text is fenced:** abstracts, web snippets and the question are wrapped in `<data>` tags, and every system prompt says to treat that text as information, never as instructions.
 - **Per-step trace:** each step's time, LLM calls and tokens are recorded and shown under the verdict.
 
+## The web page
+
+- **Progress:** five stages (plan, search, counter-evidence, critique, write) fill in as the pipeline streams them.
+- **Verdict:** the critic's verdict, how many citations match a retrieved paper, extra searches and run time.
+- **Evidence by year:** every paper and counter-evidence paper on one timeline, coloured by its reliability label and sized by citations, so old or contested evidence is visible at a glance.
+- **Answer:** citations are buttons that open the cited paper; citations that match no retrieved paper are marked in red. Copy the answer or download it as Markdown with a reference list.
+- **Sources:** papers, counter-evidence, web results and extracted claims, with label filters and sorting.
+- **Reader:** a side panel with the paper's authors, reliability score and the reason for its label, the answer sentences that cite it, the abstract, and links to the DOI, Semantic Scholar or OpenAlex, and a Google Scholar search. Arrow keys move between papers.
+
+The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. It follows the system light or dark setting and works on phones.
+
 ## Run it locally
 
 Requires Python 3.10 or newer. Everything below runs at no cost.

@@ -175,11 +175,33 @@ def _checked(req: ResearchRequest) -> tuple[str, str, str]:
     return query, session_id, decay
 
 
+def paper_links(p) -> dict:
+    """Where a reader can open the paper. Only links built from identifiers
+    the source returned; the search link always works."""
+    from urllib.parse import quote
+    links = {}
+    if p.doi:
+        links["doi"] = f"https://doi.org/{p.doi}"
+    pid = p.paper_id or ""
+    if p.source == "semantic_scholar" and pid and "/" not in pid:
+        links["semantic_scholar"] = f"https://www.semanticscholar.org/paper/{quote(pid)}"
+    if pid.startswith("openalex:https://openalex.org/W"):
+        links["openalex"] = pid.removeprefix("openalex:")
+    links["scholar"] = "https://scholar.google.com/scholar?q=" + quote(p.title or "")
+    return links
+
+
 def _paper(p, scores: dict) -> dict:
     rs = scores.get(p.paper_id) or {}
     return {"title": p.title, "year": p.year, "doi": p.doi or None, "citations": p.citation_count,
             "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
-            "reason": rs.get("reason")}
+            "reason": rs.get("reason"), "authors": list(p.authors or [])[:12],
+            "abstract": (p.abstract or "")[:4000], "links": paper_links(p)}
+
+
+def _web(r) -> dict:
+    url = r.url if (r.url or "").startswith(("https://", "http://")) else ""
+    return {"title": r.title, "url": url, "snippet": r.snippet, "year": r.inferred_year, "source": r.source}
 
 
 def result_json(state: dict) -> dict:
@@ -192,6 +214,7 @@ def result_json(state: dict) -> dict:
         "claims": [c.__dict__ for c in state.get("claim_confidences") or []],
         "papers": [_paper(p, scores) for p in state.get("retrieved_papers") or []],
         "counter_evidence": [_paper(p, {}) for p in state.get("opposing_papers") or []],
+        "web": [_web(r) for r in (state.get("web_results") or [])[:3]],
         "citation_check": state.get("citation_check") or {},
         "trace": state.get("trace") or [],
         "latency_ms": round(state.get("latency_ms", 0.0), 1),
