@@ -6,24 +6,30 @@
 <title>RECON: research with stale-evidence checks</title>
 <meta name="description" content="Ask a machine learning research question. RECON finds papers, checks whether the evidence is current or contested, and writes a cited answer.">
 <meta name="color-scheme" content="light dark">
+<link rel="preload" href="static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="static/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="./">RECON</a>
-    <p class="tag">Asks the literature, then checks whether the answer is still true.</p>
-    <span id="status" class="status" aria-live="polite">Checking server</span>
-    <a class="gh" href="https://github.com/MukulRay1603/project-recon">Source</a>
+    <a class="brand" href="./" aria-label="RECON home"><span class="mark" aria-hidden="true"></span>RECON</a>
+    <span id="status" class="status" aria-live="polite"><i aria-hidden="true"></i><span>Checking server</span></span>
+    <a class="gh" href="https://github.com/MukulRay1603/project-recon">Source code</a>
   </div>
 </header>
 
 <main class="wrap">
-  <form id="ask" class="ask" autocomplete="off">
-    <label for="q" class="ask-label">Research question</label>
+  <section class="hero">
+    <h1>Ask the literature.<br>Then check whether the answer still holds.</h1>
+    <p class="lede">RECON searches recent papers, looks for critiques and failed replications, scores how current each source is, and writes an answer where every citation is checked.</p>
+  </section>
+
+  <form id="ask" class="composer card" autocomplete="off">
+    <label for="q" class="sr">Research question</label>
     <textarea id="q" name="q" rows="2" maxlength="500" required
       placeholder="Is batch normalization still needed in modern transformers?"></textarea>
-    <div class="ask-bar">
+    <div class="composer-bar">
       <label class="field">Weight recent papers
         <select id="decay">
           <option value="linear" selected>Linearly</option>
@@ -31,42 +37,43 @@
           <option value="none">Not at all</option>
         </select>
       </label>
-      <span id="count" class="muted count">0 / 500</span>
-      <span class="muted hint">Ctrl + Enter</span>
-      <button id="go" class="btn primary" type="submit">Research</button>
-    </div>
-    <div class="examples" aria-label="Example questions">
-      <button type="button" class="chip ex">Is speculative decoding lossless in practice?</button>
-      <button type="button" class="chip ex">Does dropout still help when training large language models?</button>
-      <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
+      <span id="count" class="count">0 / 500</span>
+      <button id="go" class="btn primary" type="submit"><span class="go-label">Research</span><kbd>Ctrl</kbd><kbd>Enter</kbd></button>
     </div>
   </form>
+  <div class="examples" aria-label="Example questions">
+    <span class="ex-label">Try</span>
+    <button type="button" class="chip ex">Is speculative decoding lossless in practice?</button>
+    <button type="button" class="chip ex">Does dropout still help when training large language models?</button>
+    <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
+  </div>
 
-  <section id="progress" class="progress hidden" aria-live="polite" aria-label="Progress">
+  <section id="progress" class="card progress hidden" aria-live="polite" aria-label="Progress">
+    <div class="bar" aria-hidden="true"><span id="bar-fill"></span></div>
     <ol id="steps" class="stepper"></ol>
-    <p id="step-now" class="muted step-now"></p>
+    <p id="step-now" class="step-now"></p>
   </section>
 
   <section id="error" class="alert hidden" role="alert"></section>
 
-  <section id="result" class="hidden">
-    <div id="verdict" class="verdict"></div>
+  <section id="result" class="result hidden">
+    <div id="verdict" class="card verdict reveal" style="--d:0"></div>
 
-    <figure class="timeline-box">
-      <figcaption class="tl-head">
-        <span class="tl-title">Evidence by year</span>
+    <figure class="card timeline-card reveal" style="--d:1">
+      <figcaption class="card-head">
+        <h2>Evidence by year</h2>
         <span id="legend" class="legend"></span>
       </figcaption>
       <div id="timeline" class="timeline" role="group" aria-label="Papers by publication year. Select a paper to read it."></div>
     </figure>
 
     <div class="cols">
-      <article class="answer-col">
-        <div class="answer-head">
+      <article class="card answer-card reveal" style="--d:2">
+        <div class="card-head">
           <h2>Answer</h2>
           <div class="actions">
-            <button id="copy" type="button" class="btn">Copy answer</button>
-            <button id="download" type="button" class="btn">Download Markdown</button>
+            <button id="copy" type="button" class="btn ghost">Copy</button>
+            <button id="download" type="button" class="btn ghost">Download .md</button>
           </div>
         </div>
         <div id="answer" class="prose"></div>
@@ -76,23 +83,22 @@
         </details>
       </article>
 
-      <aside class="sources" aria-label="Sources">
+      <aside class="card sources reveal" style="--d:3" aria-label="Sources">
         <div class="tabs" role="tablist">
-          <button role="tab" class="tab" data-tab="papers" aria-selected="true">Papers <span id="n-papers"></span></button>
-          <button role="tab" class="tab" data-tab="counter" aria-selected="false">Counter-evidence <span id="n-counter"></span></button>
-          <button role="tab" class="tab" data-tab="web" aria-selected="false">Web <span id="n-web"></span></button>
-          <button role="tab" class="tab" data-tab="claims" aria-selected="false">Claims <span id="n-claims"></span></button>
+          <button role="tab" class="tab" data-tab="papers" aria-selected="true">Papers <span id="n-papers" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="counter" aria-selected="false">Counter <span id="n-counter" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="web" aria-selected="false">Web <span id="n-web" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="claims" aria-selected="false">Claims <span id="n-claims" class="n"></span></button>
+          <span class="tab-ink" aria-hidden="true"></span>
         </div>
         <div id="list-tools" class="list-tools">
           <div id="filters" class="filters" aria-label="Filter by label"></div>
-          <label class="field small">Sort
-            <select id="sort">
-              <option value="rank">Relevance</option>
-              <option value="year">Newest</option>
-              <option value="cites">Most cited</option>
-              <option value="rel">Reliability</option>
-            </select>
-          </label>
+          <select id="sort" aria-label="Sort papers">
+            <option value="rank">Relevance</option>
+            <option value="year">Newest</option>
+            <option value="cites">Most cited</option>
+            <option value="rel">Reliability</option>
+          </select>
         </div>
         <ul id="list" class="list" role="tabpanel"></ul>
       </aside>
@@ -101,25 +107,25 @@
 
   <section class="how">
     <h2>How it works</h2>
-    <ol>
-      <li><b>Plan.</b> The question is split into three sub-questions.</li>
-      <li><b>Search.</b> OpenAlex, Semantic Scholar and a web search, ranked by similarity, recency and citations.</li>
-      <li><b>Counter-evidence.</b> A separate search for critiques and failed replications.</li>
-      <li><b>Critique.</b> Each paper gets a reliability score. The critic returns PASS, STALE, CONTRADICTED or INSUFFICIENT and searches again if needed.</li>
-      <li><b>Write.</b> A cited summary, with every citation checked against the papers actually retrieved.</li>
+    <ol class="how-steps">
+      <li><b>Plan</b><span>The question is split into three sub-questions.</span></li>
+      <li><b>Search</b><span>OpenAlex, Semantic Scholar and the web, ranked by similarity, recency and citations.</span></li>
+      <li><b>Counter-evidence</b><span>A separate search for critiques and failed replications.</span></li>
+      <li><b>Critique</b><span>Each paper gets a reliability score; the critic searches again when evidence is stale or thin.</span></li>
+      <li><b>Write</b><span>A cited answer, with every citation checked against the papers actually retrieved.</span></li>
     </ol>
-    <p class="muted">A run takes 30 to 90 seconds. Answers come from a language model and can be wrong, so check the cited papers.</p>
+    <p class="note">A run takes 30 to 90 seconds. Answers come from a language model and can be wrong, so read the cited papers.</p>
   </section>
 </main>
 
-<footer class="wrap muted foot">
+<footer class="wrap foot">
   RECON v2, open source. Questions are sent to the configured language model provider and kept in the server's session log, which is wiped when the server restarts. Do not enter private information.
 </footer>
 
 <dialog id="reader" class="reader" aria-labelledby="r-title">
   <div class="r-bar">
     <button id="r-prev" type="button" class="btn icon" aria-label="Previous paper">&#8249;</button>
-    <span id="r-pos" class="muted"></span>
+    <span id="r-pos" class="r-pos"></span>
     <button id="r-next" type="button" class="btn icon" aria-label="Next paper">&#8250;</button>
     <button id="r-close" type="button" class="btn icon close" aria-label="Close">&#215;</button>
   </div>

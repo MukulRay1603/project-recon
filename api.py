@@ -241,8 +241,20 @@ app = FastAPI(title="RECON API", version="1.0",
               description="Literature research with stale-evidence detection.")
 
 
+class _Static(StaticFiles):
+    """StaticFiles that always labels fonts correctly. The woff2 type is not
+    in every OS mime registry, and mimetypes.init() elsewhere can reset an
+    add_type() call."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        response = super().file_response(full_path, *args, **kwargs)
+        if str(full_path).endswith(".woff2"):
+            response.headers["content-type"] = "font/woff2"
+        return response
+
+
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+app.mount("/static", _Static(directory=WEB_DIR), name="static")
 
 # Only needed when the page is hosted on another origin (for example GitHub
 # Pages): RECON_CORS_ORIGINS=https://user.github.io

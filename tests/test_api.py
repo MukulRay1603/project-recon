@@ -78,6 +78,7 @@ def test_rate_limit(monkeypatch, client):
 def test_web_page_and_assets_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "<title>RECON" in r.text
+    assert client.get("/static/fonts/Geist-Variable.woff2").headers["content-type"] == "font/woff2"
     for asset in ("static/app.js", "static/style.css"):
         assert client.get("/" + asset).status_code == 200
 

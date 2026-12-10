@@ -54,7 +54,7 @@ Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever
 - **Sources:** papers, counter-evidence, web results and extracted claims, with label filters and sorting.
 - **Reader:** a side panel with the paper's authors, reliability score and the reason for its label, the answer sentences that cite it, the abstract, and links to the DOI, Semantic Scholar or OpenAlex, and a Google Scholar search. Arrow keys move between papers.
 
-The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. It follows the system light or dark setting and works on phones.
+The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. Fonts are bundled in `web/fonts/`: Geist for the interface and Newsreader for reading, both under the SIL Open Font License (license files alongside). It follows the system light or dark setting and works on phones.
 
 ## Run it locally
 

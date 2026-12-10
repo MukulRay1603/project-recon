@@ -7,6 +7,7 @@
 - Embeddings via fastembed (ONNX Runtime) by default; PyTorch and scikit-learn are no longer required. Semantic Scholar abstracts are embedded in one batch.
 - Docker image runs uvicorn on `$PORT`; `render.yaml` for a free Render deploy.
 - API rate limit behind a proxy uses the last X-Forwarded-For hop.
+- Visual refresh: bundled Geist and Newsreader fonts, compact cards, a sticky header, animated progress, a staged reveal of results with the timeline growing in year order, and an animated paper reader. Motion is turned off when the system asks for reduced motion.
 - Redesigned page: stage progress, evidence-by-year timeline, clickable citations, label filters and sorting, and a paper reader with abstract, reliability reason, the sentences that cite the paper and links out. The API now returns abstracts, authors, paper links, web results and a map from each grounded citation to its source.
 - Whole-server daily question limit (`RECON_DAILY_LIMIT`, default 100) and a limit on runs at once (`RECON_MAX_CONCURRENT`, default 2); the page explains both and keeps checking while a sleeping free server wakes up.
 - Version 1 and the earlier work branches are archived in a private repository.

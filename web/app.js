@@ -98,20 +98,21 @@
   // A free host puts the server to sleep when idle; the first request wakes
   // it, which can take a minute. Keep checking for a while before giving up.
   async function health(attempt = 0) {
-    const el = $("status");
+    const box = $("status"), el = box.querySelector("span");
+    const set = (text, cls) => { el.textContent = text; box.className = `status ${cls}`; };
     try {
       const r = await fetch(`${API}/health`);
       if (!r.ok) throw new Error(String(r.status));
       const h = await r.json();
-      if (!h.llm_configured) { el.textContent = "Language model not configured"; el.className = "status bad"; }
-      else if (h.daily_remaining === 0) { el.textContent = "Daily demo limit reached. Try again tomorrow."; el.className = "status bad"; }
-      else { el.textContent = `Ready: ${h.model || h.provider}`; el.className = "status ok"; }
+      if (!h.llm_configured) set("Language model not configured", "bad");
+      else if (h.daily_remaining === 0) set("Daily demo limit reached. Try again tomorrow.", "bad");
+      else set(`Ready: ${h.model || h.provider}`, "ok");
     } catch {
       if (attempt < 9) {
-        el.textContent = "Waking up the server. This can take up to a minute."; el.className = "status";
+        set("Waking up the server. This can take up to a minute.", "");
         setTimeout(() => health(attempt + 1), 10000);
       } else {
-        el.textContent = "Server not reachable. Try reloading the page later."; el.className = "status bad";
+        set("Server not reachable. Try reloading the page later.", "bad");
       }
     }
   }
@@ -130,6 +131,8 @@
       return `<li class="${cls}">${esc(name)}<span class="ms">${t}</span></li>`;
     }).join("");
     $("step-now").textContent = running ? `${LABEL[running] || running}...` : "";
+    const finished = STAGES.filter(([key]) => key in ms && !(runStage && runStage[0] === key)).length;
+    $("bar-fill").style.width = `${Math.min(100, ((finished + (running ? 0.5 : 0)) / STAGES.length) * 100)}%`;
   }
 
   // ---------- result ----------
@@ -154,6 +157,7 @@
       `<li><b>${esc(res.retries)}</b> extra searches</li>`,
       `<li><b>${(res.latency_ms / 1000).toFixed(1)} s</b></li>`,
     ];
+    $("verdict").style.setProperty("--tone", `var(--${{ "tone-good": "current", "tone-warn": "decline", "tone-bad": "super" }[tone] || "accent"})`);
     $("verdict").innerHTML =
       `<span class="badge ${tone}">${esc(res.verdict || "UNKNOWN")}</span>` +
       `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
@@ -197,13 +201,14 @@
     // Stack papers from the same year so dots do not hide each other.
     const perYear = {};
     const maxCites = Math.max(1, ...items.map((p) => Number(p.citations) || 0));
+    const order = items.slice().sort((a, b) => a.year - b.year);
     const dots = items.map((p) => {
       const y = Number(p.year);
       const level = (perYear[y] = (perYear[y] || 0) + 1) - 1;
       const size = 10 + 16 * (Math.log10(1 + (Number(p.citations) || 0)) / Math.log10(1 + maxCites));
       const label = p.kind === "counter" ? "Counter-evidence" : SIGNAL_NAME[p.label] || "Unscored";
       return `<button type="button" class="dot ${signalClass(p)}${p.kind === "counter" ? " counter" : ""}" data-src="${SOURCES.indexOf(p)}"` +
-        ` style="left:${x(y)}%;bottom:${8 + level * 22}px;width:${size.toFixed(1)}px;height:${size.toFixed(1)}px"` +
+        ` style="--i:${order.indexOf(p)};left:${x(y)}%;bottom:${8 + level * 22}px;width:${size.toFixed(1)}px;height:${size.toFixed(1)}px"` +
         ` title="${esc(p.title)} (${esc(p.year)}), ${esc(label)}, ${num(p.citations)} citations"` +
         ` aria-label="${esc(p.title)}, ${esc(p.year)}, ${esc(label)}"></button>`;
     });
@@ -231,14 +236,16 @@
     return rows.slice().sort(by);
   }
 
-  function paperRow(p) {
+  function paperRow(p, n) {
     const lbl = p.kind === "counter" ? '<span class="lbl">Counter</span>'
       : p.label ? `<span class="lbl">${esc(SIGNAL_NAME[p.label] || p.label)}</span>` : "";
     const who = (p.authors || []).length ? `${esc(p.authors[0])}${p.authors.length > 1 ? " et al." : ""}, ` : "";
-    const rel = p.reliability != null ? `, reliability ${Number(p.reliability).toFixed(2)}` : "";
-    return `<li><button type="button" class="row ${signalClass(p)}" data-src="${SOURCES.indexOf(p)}">` +
+    const rel = p.reliability != null
+      ? `<span class="mini" title="Reliability"><span class="mini-bar"><span style="width:${Math.round(Math.max(0, Math.min(1, p.reliability)) * 100)}%"></span></span>${Number(p.reliability).toFixed(2)}</span>`
+      : "";
+    return `<li style="--i:${Math.min(n, 12)}"><button type="button" class="row ${signalClass(p)}" data-src="${SOURCES.indexOf(p)}">` +
       `<span class="t">${esc(p.title)}</span>` +
-      `<span class="m">${lbl}${who}${esc(p.year)}, ${num(p.citations)} citations${rel}</span></button></li>`;
+      `<span class="m">${lbl}<span>${who}${esc(p.year)}</span><span>${num(p.citations)} cites</span>${rel}</span></button></li>`;
   }
 
   function renderList() {
@@ -272,7 +279,12 @@
     TAB = tab;
     FILTER = "";
     document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === tab)));
+    moveInk();
     renderFilters(); renderList();
+  }
+  function moveInk() {
+    const t = document.querySelector('.tab[aria-selected="true"]'), ink = document.querySelector(".tab-ink");
+    if (t && ink) { ink.style.left = `${t.offsetLeft + 8}px`; ink.style.width = `${t.offsetWidth - 16}px`; }
   }
 
   // ---------- reader ----------
@@ -315,7 +327,9 @@
       ? '<span class="lbl">Counter-evidence</span><span>Found by the search for critiques and failed replications</span>'
       : `<span class="lbl">${esc(SIGNAL_NAME[p.label] || "Unscored")}</span><span>Paper ${p.idx + 1} of ${(RESULT.papers || []).length} retrieved</span>`;
     const rel = p.reliability != null
-      ? `<div class="meter"><span>Reliability</span><span class="meter-bar"><span style="width:${Math.round(Math.max(0, Math.min(1, p.reliability)) * 100)}%"></span></span><b>${Number(p.reliability).toFixed(2)}</b></div>`
+      ? `<div class="r-score"><span class="big">${Number(p.reliability).toFixed(2)}</span>` +
+        `<span class="meter-bar" title="Reliability score from 0 to 1"><span style="width:${Math.round(Math.max(0, Math.min(1, p.reliability)) * 100)}%"></span></span>` +
+        `<p class="r-why">${esc(p.reason || "Reliability score from 0 to 1.")}</p></div>`
       : "";
     const authors = (p.authors || []).length ? `<p class="r-authors">${esc(p.authors.join(", "))}</p>` : "";
     const source = { semantic_scholar: "Semantic Scholar", openalex: "OpenAlex" }[p.source] || p.source || "";
@@ -331,11 +345,13 @@
 
     const body = $("r-body");
     body.className = `r-body ${signalClass(p)}`;
+    void body.offsetWidth;  // restart the swap animation
+    body.classList.add("swap");
     body.innerHTML =
       `<div class="r-kind">${kind}</div>` +
       `<h2 id="r-title">${esc(p.title)}</h2>${authors}` +
       `<p class="r-meta">${esc(p.year)}, ${num(p.citations)} citations${source ? `, via ${esc(source)}` : ""}</p>` +
-      rel + (p.reason ? `<p class="r-why">${esc(p.reason)}</p>` : "") +
+      rel +
       (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") +
       "<h3>Abstract</h3>" +
       (p.abstract ? `<p class="abstract">${esc(p.abstract)}</p>` : '<p class="muted">The source returned no abstract. Open the paper to read it.</p>') +
@@ -401,6 +417,7 @@
         } else if (ev === "result") {
           got = true;
           showSteps(done, null);
+          setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
           if (payload.session_id) sessionStorage.setItem("recon-session", payload.session_id);
           render(payload);
         } else if (ev === "error") {
@@ -424,14 +441,14 @@
     e.preventDefault();
     const question = q.value.trim();
     if (!question) return;
-    go.disabled = true; go.textContent = "Researching";
+    go.disabled = true; go.classList.add("busy"); go.querySelector(".go-label").textContent = "Researching";
     try { await run(question, $("decay").value); }
     catch (err) {
       $("progress").classList.add("hidden");
       $("error").textContent = err.message || String(err);
       $("error").classList.remove("hidden");
     }
-    finally { go.disabled = false; go.textContent = "Research"; }
+    finally { go.disabled = false; go.classList.toggle("busy", false); go.querySelector(".go-label").textContent = "Research"; }
   });
 
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
@@ -471,8 +488,16 @@
   });
   $("r-prev").addEventListener("click", () => stepReader(-1));
   $("r-next").addEventListener("click", () => stepReader(1));
-  $("r-close").addEventListener("click", () => $("reader").close());
-  $("reader").addEventListener("click", (e) => { if (e.target === $("reader")) $("reader").close(); });
+  function closeReader() {
+    const dlg = $("reader");
+    if (!dlg.open || dlg.classList.contains("closing")) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { dlg.close(); return; }
+    dlg.classList.add("closing");
+    setTimeout(() => { dlg.classList.toggle("closing", false); dlg.close(); }, 200);
+  }
+  $("r-close").addEventListener("click", closeReader);
+  $("reader").addEventListener("cancel", (e) => { e.preventDefault(); closeReader(); });
+  $("reader").addEventListener("click", (e) => { if (e.target === $("reader")) closeReader(); });
   $("reader").addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft") stepReader(-1);
     if (e.key === "ArrowRight") stepReader(1);
@@ -480,7 +505,7 @@
   let resizeTimer;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (RESULT) { renderTimeline(); renderList(); } }, 150);
+    resizeTimer = setTimeout(() => { if (RESULT) { renderTimeline(); renderList(); moveInk(); } }, 150);
   });
   health();
 })();
