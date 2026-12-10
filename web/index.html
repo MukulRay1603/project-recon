@@ -48,10 +48,10 @@
     <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
   </div>
 
-  <section id="progress" class="card progress hidden" aria-live="polite" aria-label="Progress">
+  <section id="progress" class="card progress hidden" aria-label="Progress">
     <div class="bar" aria-hidden="true"><span id="bar-fill"></span></div>
     <ol id="steps" class="stepper"></ol>
-    <p id="step-now" class="step-now"></p>
+    <p id="step-now" class="step-now" aria-live="polite"></p>
   </section>
 
   <section id="error" class="alert hidden" role="alert"></section>
@@ -85,14 +85,20 @@
 
       <aside class="card sources reveal" style="--d:3" aria-label="Sources">
         <div class="tabs" role="tablist">
-          <button role="tab" class="tab" data-tab="papers" aria-selected="true">Papers <span id="n-papers" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="counter" aria-selected="false">Counter <span id="n-counter" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="web" aria-selected="false">Web <span id="n-web" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="claims" aria-selected="false">Claims <span id="n-claims" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="papers" aria-controls="list" aria-selected="true">Papers <span id="n-papers" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="counter" aria-controls="list" aria-selected="false">Counter <span id="n-counter" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="web" aria-controls="list" aria-selected="false">Web <span id="n-web" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="claims" aria-controls="list" aria-selected="false">Claims <span id="n-claims" class="n"></span></button>
           <span class="tab-ink" aria-hidden="true"></span>
         </div>
         <div id="list-tools" class="list-tools">
           <div id="filters" class="filters" aria-label="Filter by label"></div>
+          <div class="modes" role="group" aria-label="View">
+            <button type="button" class="mode" data-mode="list" aria-pressed="true" title="List view">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/></svg><span class="sr">List</span></button>
+            <button type="button" class="mode" data-mode="shelf" aria-pressed="false" title="Paper previews">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="5.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="5.5" rx="1"/><rect x="2.5" y="9.5" width="4.5" height="4" rx="1"/><rect x="9" y="9.5" width="4.5" height="4" rx="1"/></svg><span class="sr">Paper previews</span></button>
+          </div>
           <select id="sort" aria-label="Sort papers">
             <option value="rank">Relevance</option>
             <option value="year">Newest</option>
@@ -100,7 +106,7 @@
             <option value="rel">Reliability</option>
           </select>
         </div>
-        <ul id="list" class="list" role="tabpanel"></ul>
+        <ul id="list" class="list" role="tabpanel" aria-label="Sources"></ul>
       </aside>
     </div>
   </section>
@@ -132,6 +138,7 @@
   <div id="r-body" class="r-body"></div>
 </dialog>
 
+<div id="peek" class="peek" hidden aria-hidden="true"></div>
 <script src="static/app.js"></script>
 </body>
 </html>

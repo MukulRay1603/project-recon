@@ -83,11 +83,16 @@ def retriever_node(state: ResearchState) -> ResearchState:
         logger.info(f"Retriever: searching for sub-question {i+1}: {question[:60]}")
         keyword_query = _to_search_query(question) or question
         logger.info(f"  keyword query: '{keyword_query}'")
-        papers = search_semantic_scholar(
-            keyword_query,
-            limit=S2_LIMIT_PER_QUESTION,
-            decay_config=decay_config,
-        )
+        # Each source is optional: a failure costs that source's papers, not the run.
+        try:
+            papers = search_semantic_scholar(
+                keyword_query,
+                limit=S2_LIMIT_PER_QUESTION,
+                decay_config=decay_config,
+            )
+        except Exception as e:
+            logger.warning(f"Semantic Scholar search failed for '{keyword_query[:40]}': {e}")
+            papers = []
         # OpenAlex is queried for every sub-question, not only as a fallback:
         # without an S2 key the public S2 pool often answers 429, and OpenAlex
         # is free with a 10 requests/second per-IP limit.
@@ -101,8 +106,16 @@ def retriever_node(state: ResearchState) -> ResearchState:
                     keyword_query, max_results=OA_LIMIT_PER_QUESTION, sort=sort)
             except Exception as e:
                 logger.warning(f"OpenAlex search failed for '{keyword_query[:40]}': {e}")
-        oa_papers = openalex_to_papers(question, oa_raw, decay_config)
-        web_results = search_web(question, limit=WEB_LIMIT_PER_QUESTION)
+        try:
+            oa_papers = openalex_to_papers(question, oa_raw, decay_config)
+        except Exception as e:
+            logger.warning(f"OpenAlex ranking failed for '{keyword_query[:40]}': {e}")
+            oa_papers = []
+        try:
+            web_results = search_web(question, limit=WEB_LIMIT_PER_QUESTION)
+        except Exception as e:
+            logger.warning(f"Web search failed for '{question[:40]}': {e}")
+            web_results = []
         return papers + oa_papers, web_results
 
     # Fetch in parallel; pool.map returns results in sub-question order, so

@@ -35,7 +35,10 @@ _CACHE_DIR = os.environ.get(
     "RECON_CACHE_DIR",
     os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "cache")
 )
-os.makedirs(_CACHE_DIR, exist_ok=True)
+try:
+    os.makedirs(_CACHE_DIR, exist_ok=True)
+except OSError as e:  # read-only disk: run without the cache
+    logger.warning(f"Cache directory unavailable ({e}); continuing without a cache")
 
 def _cache_key(text: str) -> str:
     # Cache file name only, not a security use of MD5.
@@ -56,9 +59,16 @@ def _cache_set(key: str, data: list) -> None:
     path = os.path.join(_CACHE_DIR, f"{key}.json")
     # Write-then-rename so a parallel reader never sees a half-written file.
     tmp = f"{path}.{os.getpid()}.{id(data)}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError as e:  # best effort: a full or read-only disk only loses the cache
+        logger.warning(f"Could not write cache file {path}: {e}")
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -174,16 +184,21 @@ def _get_with_retry(url, *, headers, params, timeout=S2_TIMEOUT,
         limiter.wait()
         try:
             resp = http.get(url, headers=headers, params=params, timeout=timeout)
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-            logger.warning(f"S2 network error (attempt {attempt + 1}): {e}")
+        except requests.exceptions.RequestException as e:
+            logger.warning(f"S2 request error (attempt {attempt + 1}): {e}")
             resp = None
         if resp is not None:
             if resp.status_code == 200:
-                return resp.json()
-            if resp.status_code not in RETRYABLE_STATUS:
+                try:
+                    return resp.json()
+                except ValueError:
+                    logger.warning(f"S2 returned a body that is not JSON (attempt {attempt + 1})")
+                    resp = None
+            elif resp.status_code not in RETRYABLE_STATUS:
                 logger.warning(f"S2 returned {resp.status_code}, not retrying")
                 return None
-            logger.warning(f"S2 returned {resp.status_code} (attempt {attempt + 1})")
+            else:
+                logger.warning(f"S2 returned {resp.status_code} (attempt {attempt + 1})")
         if attempt == max_retries:
             break
         backoff = 2.0 ** attempt
@@ -223,7 +238,7 @@ def search_semantic_scholar(
     params = {
         "query": query,
         "limit": limit,
-        "fields": "title,abstract,year,citationCount,authors,references,paperId,externalIds",
+        "fields": "title,abstract,year,citationCount,authors,references,paperId,externalIds,venue,openAccessPdf",
     }
 
     data = _get_with_retry(
@@ -258,10 +273,16 @@ def search_semantic_scholar(
             if ref.get("paperId")
         ]
 
-        doi = (r.get("externalIds") or {}).get("DOI", "") or ""
+        ids = r.get("externalIds") or {}
+        doi = ids.get("DOI", "") or ""
+        pdf_url = (r.get("openAccessPdf") or {}).get("url") or ""
+        if not pdf_url and ids.get("ArXiv"):
+            pdf_url = f"https://arxiv.org/pdf/{ids['ArXiv']}"
+        if not pdf_url.startswith(("https://", "http://")):
+            pdf_url = ""
         paper = Paper(
             title=r.get("title") or "Untitled",
-            abstract=abstract,
+            abstract=r.get("abstract") or "",  # `abstract` above may be the title, used only for ranking
             year=year,
             citation_count=citations,
             paper_id=r.get("paperId") or "",
@@ -270,6 +291,8 @@ def search_semantic_scholar(
             doi=doi,
             hybrid_score=hybrid_score(sim, year, citations, decay_config),
             source="semantic_scholar",
+            pdf_url=pdf_url,
+            venue=r.get("venue") or "",
         )
         papers.append(paper)
 
@@ -310,6 +333,8 @@ def openalex_to_papers(query: str, results: list[dict], decay_config: str = "lin
             doi=r.get("doi") or "",
             hybrid_score=hybrid_score(float(sim), int(r["year"]), int(r.get("citation_count") or 0), decay_config),
             source="openalex",
+            pdf_url=r.get("pdf_url") or "",
+            venue=r.get("venue") or "",
         ))
     papers.sort(key=lambda p: p.hybrid_score, reverse=True)
     return papers

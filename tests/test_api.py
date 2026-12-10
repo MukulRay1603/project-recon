@@ -165,3 +165,32 @@ def test_paper_links_only_from_known_ids():
 def test_web_result_drops_non_http_urls():
     from src.state import WebResult
     assert api._web(WebResult(url="javascript:alert(1)", snippet="", title="x"))["url"] == ""
+
+
+def test_busy_reply_costs_no_rate_token(monkeypatch, client):
+    import threading
+    monkeypatch.setattr(api, "_slots", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(api, "limiter", api.RateLimiter(limit=1))
+    held = api.RunSlot()
+    assert client.post("/research", json={"question": "q"}).status_code == 503
+    held.release()
+    assert client.post("/research", json={"question": "q"}).status_code == 200
+
+
+def test_client_ip_header_when_configured(monkeypatch):
+    from starlette.requests import Request
+    monkeypatch.setenv("RECON_CLIENT_IP_HEADER", "True-Client-IP")
+    req = Request({"type": "http", "headers": [(b"true-client-ip", b"203.0.113.9")], "client": ("10.0.0.1", 1)})
+    assert api.client_key(req) == "203.0.113.9"
+
+
+def test_page_files_revalidate_and_fonts_cache(client):
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert "immutable" in client.get("/static/fonts/Newsreader.woff2").headers["cache-control"]
+
+
+def test_pdf_link_only_for_http_urls():
+    from src.state import Paper
+    ok = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="x", pdf_url="https://arxiv.org/pdf/1")
+    bad = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="x", pdf_url="javascript:alert(1)")
+    assert api.paper_links(ok)["pdf"] == "https://arxiv.org/pdf/1" and "pdf" not in api.paper_links(bad)

@@ -69,3 +69,83 @@ def test_benchmark_resume_retries_errors(tmp_path):
     bm.run_questions(qs, {}, out, runner=flaky, judge=lambda *a: "MATCH")
     rows = bm.read_rows(out)
     assert len(rows) == 1 and rows[0]["verdict"] == "PASS" and not rows[0]["error"]
+
+
+# ---- second audit (December 2026) ----
+
+def test_s2_non_json_body_and_other_request_errors_are_retried_not_raised():
+    import requests
+
+    from src import retriever_utils as ru
+
+    class Bad:
+        status_code, headers = 200, {}
+
+        def json(self):
+            raise ValueError("not JSON")
+
+    class Good:
+        status_code, headers = 200, {}
+
+        def json(self):
+            return {"data": [1]}
+
+    class S:
+        def __init__(self, items):
+            self.items = list(items)
+
+        def get(self, url, headers, params, timeout):
+            r = self.items.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+    s = S([Bad(), requests.exceptions.ChunkedEncodingError("cut"), Good()])
+    out = ru._get_with_retry("u", headers={}, params={}, limiter=ru.RateLimiter(0),
+                             sleep=lambda d: None, session=s, max_retries=3)
+    assert out == {"data": [1]}
+
+
+def test_failing_source_does_not_fail_retrieval(monkeypatch):
+    from src.agents import retriever
+    from src.state import WebResult
+
+    def boom(*a, **k):
+        raise RuntimeError("source down")
+
+    monkeypatch.setattr(retriever, "search_semantic_scholar", boom)
+    monkeypatch.setattr(retriever, "search_web", lambda q, limit: [WebResult(url="https://x", snippet="s", title="t")])
+    monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results, sort=None: [])
+    out = retriever.retriever_node({"sub_questions": ["alpha beta"]})
+    assert out["retrieved_papers"] == [] and len(out["web_results"]) == 1
+
+
+def test_cache_write_failure_is_not_fatal(monkeypatch, tmp_path):
+    from src import retriever_utils as ru
+    monkeypatch.setattr(ru, "_CACHE_DIR", str(tmp_path / "missing" / "dir"))
+    ru._cache_set("k", [{"a": 1}])  # directory does not exist: logs, does not raise
+
+
+def test_unicode_spaces_in_question_become_spaces():
+    from src.validation import validate_inputs
+    q, *_ = validate_inputs("batch norm still needed?", None, "linear")
+    assert q == "batch norm still needed?"
+
+
+def test_future_year_does_not_push_recency_above_one():
+    from src import reliability
+    assert reliability._compute_recency(reliability.CURRENT_YEAR + 1) == 1.0
+
+
+def test_log_tables_keep_only_newest_rows(monkeypatch, tmp_path):
+    from src import memory
+    from src.state import SessionUpdate
+    monkeypatch.setattr(memory, "DB_PATH", str(tmp_path / "s.db"))
+    monkeypatch.setattr(memory, "MAX_LOG_ROWS", 3)
+    memory.init_db()
+    for i in range(6):
+        memory.save_turn(f"00000000-0000-4000-8000-00000000000{i}",
+                         SessionUpdate(query=f"q{i}", position="p"))
+    with memory._get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM session_turns").fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 3

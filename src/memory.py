@@ -10,6 +10,16 @@ _DEFAULT_DB = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "
 DB_PATH = os.environ.get("SESSION_DB_PATH", _DEFAULT_DB)
 
 
+# Keep the newest rows only, so a long-running public instance cannot fill its
+# disk. Older sessions and verdicts are deleted on write.
+MAX_LOG_ROWS = int(os.environ.get("RECON_MAX_LOG_ROWS", "5000"))
+
+
+def _prune(conn, table: str) -> None:
+    conn.execute(f"DELETE FROM {table} WHERE rowid <= (SELECT MAX(rowid) FROM {table}) - ?",  # noqa: S608 - fixed table names
+                 (MAX_LOG_ROWS,))
+
+
 @contextmanager
 def _get_conn():
     """Open a connection, commit on success, roll back on error, always close.
@@ -132,6 +142,7 @@ def log_verdict(
                     session_id or "",
                 ),
             )
+            _prune(conn, "verdict_log")
             conn.commit()
     except Exception as e:
         # Non-fatal — never let logging break the pipeline
@@ -249,6 +260,8 @@ def save_turn(session_id: str, update: SessionUpdate) -> None:
             (session_id, update.query, update.position,
              claim_json, contradictions_json, now),
         )
+        _prune(conn, "session_turns")
+        conn.execute("DELETE FROM sessions WHERE session_id NOT IN (SELECT DISTINCT session_id FROM session_turns)")
         conn.commit()
 
 

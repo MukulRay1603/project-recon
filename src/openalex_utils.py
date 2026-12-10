@@ -103,10 +103,19 @@ def _parse_work(work: dict) -> Optional[dict]:
     # URL: prefer DOI link, then OpenAlex page
     url = f"https://doi.org/{doi}" if doi else (work.get("primary_location") or {}).get("landing_page_url") or ""
 
+    # Open-access PDF and venue, when OpenAlex knows them.
+    best = work.get("best_oa_location") or {}
+    pdf_url = best.get("pdf_url") or ""
+    if not pdf_url.startswith(("https://", "http://")):
+        pdf_url = ""
+    venue = ((work.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
+
     return {
         "title": title,
         "year": year,
         "doi": doi,
+        "pdf_url": pdf_url,
+        "venue": venue,
         "abstract": abstract,
         "citation_count": citation_count,
         "authors": authors_str,
@@ -127,7 +136,7 @@ def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY,
         "search": query,
         "filter": "type:article",
         "per-page": max_results,
-        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location",
+        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location,best_oa_location",
     }
     if sort:  # e.g. "cited_by_count:desc"; default is OpenAlex relevance ranking
         params["sort"] = sort

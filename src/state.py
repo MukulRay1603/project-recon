@@ -18,6 +18,8 @@ class Paper:
     doi: str = ""
     hybrid_score: float = 0.0
     source: str = "semantic_scholar"  # or "web"
+    pdf_url: str = ""   # open-access PDF, when the source reports one
+    venue: str = ""     # journal or conference name
 
 
 @dataclass

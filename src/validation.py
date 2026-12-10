@@ -17,7 +17,8 @@ def validate_inputs(query, session_id, decay_config):
     is replaced with a fresh one, so it can never address another session's
     rows by guesswork. Unknown decay values fall back to "linear".
     """
-    query = "".join(ch for ch in str(query or "") if ch.isprintable() or ch in "\n\t").strip()
+    text = "".join(" " if ch.isspace() and ch not in "\n\t" else ch for ch in str(query or ""))
+    query = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t").strip()
     if not (isinstance(session_id, str) and _UUID_RE.match(session_id)):
         session_id = str(uuid.uuid4())
     if decay_config not in DECAY_OPTIONS:

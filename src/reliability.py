@@ -75,7 +75,7 @@ def _compute_recency(year: Optional[int]) -> float:
     """Linear decay: max(0, 1 - age/20). Age 0 = 1.0, age 20+ = 0.0."""
     if not year or year <= 0:
         return 0.0
-    age = CURRENT_YEAR - year
+    age = max(0, CURRENT_YEAR - year)  # sources sometimes list next year's date
     return max(0.0, 1.0 - age / 20.0)
 
 

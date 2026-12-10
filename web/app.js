@@ -40,11 +40,13 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (n) => Number(n || 0).toLocaleString("en-US");
+  const yr = (y) => (Number(y) > 0 ? String(y) : "n.d.");
   const signalClass = (p) => (p.kind === "counter" ? "s-COUNTER" : p.label ? `s-${p.label}` : "");
   const linkAttrs = 'target="_blank" rel="noopener noreferrer"';
 
   // ---------- state ----------
   let RESULT = null;
+  let ASKED = "";          // the question the shown result answers
   let SOURCES = [];        // papers then counter-evidence, each with .kind, .idx and .rank
   let VIEW = [];           // SOURCES indexes shown in the open list, in order
   let TAB = "papers";
@@ -52,6 +54,9 @@
   let SORT = "rank";
   let READER_ORDER = [];   // SOURCES indexes the reader steps through
   let READER_AT = -1;
+  let MODE = localStorage.getItem("recon-view") === "shelf" ? "shelf" : "list";  // list or shelf
+  const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
+  const HOVER = matchMedia("(hover: hover) and (pointer: fine)");
 
   // ---------- Markdown (escaped first, so model output cannot inject HTML) ----------
   let CITE = { bad: new Set(), links: {} };
@@ -163,7 +168,9 @@
       `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
       `<ul class="facts">${facts.join("")}</ul>`;
 
+    countUp($("verdict"));
     $("answer").innerHTML = markdown(res.answer || "No answer was generated.");
+    [...$("answer").children].forEach((el, k) => el.style.setProperty("--i", Math.min(k, 14)));
     $("n-papers").textContent = papers.length;
     $("n-counter").textContent = counter.length;
     $("n-web").textContent = (res.web || []).length;
@@ -176,6 +183,22 @@
     $("trace").innerHTML = '<tr><th>Step</th><th class="n">Time</th><th class="n">LLM calls</th><th class="n">Tokens in / out</th></tr>' +
       trace.map((t) => `<tr><td>${esc(LABEL[t.node] || t.node)}</td><td class="n">${(t.ms / 1000).toFixed(1)} s</td>` +
         `<td class="n">${esc(t.llm_calls)}</td><td class="n">${esc(t.input_tokens)} / ${esc(t.output_tokens)}</td></tr>`).join("");
+  }
+
+  // Whole numbers in <b> count up from zero once, when the result appears.
+  function countUp(root) {
+    if (REDUCED.matches) return;
+    root.querySelectorAll("b").forEach((el) => {
+      const m = el.textContent.match(/^(\d+)( of \d+)?$/);
+      if (!m) return;
+      const end = Number(m[1]), rest = m[2] || "", t0 = performance.now(), dur = 700;
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = `${Math.round(end * e)}${rest}`;
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
   }
 
   function renderTimeline() {
@@ -236,6 +259,39 @@
     return rows.slice().sort(by);
   }
 
+  // A paper drawn as a typeset page: venue line, title, authors, abstract.
+  function venueLine(p) {
+    const src = { semantic_scholar: "Semantic Scholar", openalex: "OpenAlex" }[p.source] || "";
+    return [p.venue || src, Number(p.year) > 0 ? p.year : ""].filter(Boolean).join(", ");
+  }
+  function tagFor(p) {
+    return p.kind === "counter" ? "Counter-evidence" : SIGNAL_NAME[p.label] || "Unscored";
+  }
+  function sheet(p, size) {
+    const a = p.authors || [];
+    const authors = size === "lg" ? a.join(", ") : a.length > 2 ? `${a[0]}, ${a[1]} et al.` : a.join(", ");
+    const abs = p.abstract || "";
+    const absHtml = abs ? esc(size === "lg" ? abs : abs.slice(0, 900))
+      : '<span class="sheet-none">The source returned no abstract for this paper.</span>';
+    return `<article class="sheet sheet-${size} ${signalClass(p)}"${size === "lg" ? ' id="r-sheet"' : ' aria-hidden="true"'}>` +
+      `<span class="sheet-tag">${esc(tagFor(p))}</span>` +
+      `<p class="sheet-run">${esc(venueLine(p))}</p>` +
+      `<h2 class="sheet-title"${size === "lg" ? ' id="r-title"' : ""}>${esc(p.title)}</h2>` +
+      (authors ? `<p class="sheet-authors">${esc(authors)}</p>` : "") +
+      `<p class="sheet-abs-h">Abstract</p><p class="sheet-abs">${absHtml}</p>` +
+      (p.doi ? `<p class="sheet-foot">doi:${esc(p.doi)}</p>` : "") +
+      "</article>";
+  }
+
+  function shelfItem(p, n) {
+    const i = SOURCES.indexOf(p);
+    const rel = p.reliability != null ? `, reliability ${Number(p.reliability).toFixed(2)}` : "";
+    return `<li class="shelf-item" style="--i:${Math.min(n, 12)}">` +
+      `<button type="button" class="thumb ${signalClass(p)}" data-src="${i}" aria-label="${esc(p.title)}, ${yr(p.year)}, ${esc(tagFor(p))}">` +
+      `${sheet(p, "sm")}</button>` +
+      `<span class="shelf-cap"><span class="lbl">${esc(tagFor(p))}</span>${yr(p.year)}, ${num(p.citations)} cites${rel}</span></li>`;
+  }
+
   function paperRow(p, n) {
     const lbl = p.kind === "counter" ? '<span class="lbl">Counter</span>'
       : p.label ? `<span class="lbl">${esc(SIGNAL_NAME[p.label] || p.label)}</span>` : "";
@@ -245,11 +301,13 @@
       : "";
     return `<li style="--i:${Math.min(n, 12)}"><button type="button" class="row ${signalClass(p)}" data-src="${SOURCES.indexOf(p)}">` +
       `<span class="t">${esc(p.title)}</span>` +
-      `<span class="m">${lbl}<span>${who}${esc(p.year)}</span><span>${num(p.citations)} cites</span>${rel}</span></button></li>`;
+      `<span class="m">${lbl}<span>${who}${yr(p.year)}</span><span>${num(p.citations)} cites</span>${rel}</span></button></li>`;
   }
 
   function renderList() {
     const list = $("list");
+    list.className = "list";
+    document.querySelectorAll(".mode").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === MODE)));
     $("list-tools").classList.toggle("hidden", TAB === "claims" || TAB === "web");
     if (TAB === "claims") {
       list.innerHTML = (RESULT.claims || []).map((c) =>
@@ -267,7 +325,8 @@
     const kind = TAB === "counter" ? "counter" : "paper";
     const rows = sortRows(SOURCES.filter((p) => p.kind === kind && (!FILTER || p.label === FILTER)));
     VIEW = rows.map((p) => SOURCES.indexOf(p));
-    list.innerHTML = rows.map(paperRow).join("") ||
+    list.className = MODE === "shelf" ? "list shelf" : "list";
+    list.innerHTML = rows.map(MODE === "shelf" ? shelfItem : paperRow).join("") ||
       `<li class="empty">${kind === "counter" ? "No counter-evidence was found." : "No papers match this filter."}</li>`;
     // Dim the timeline dots that the label filter hides.
     document.querySelectorAll("#timeline .dot").forEach((d) => {
@@ -278,7 +337,11 @@
   function selectTab(tab) {
     TAB = tab;
     FILTER = "";
-    document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === tab)));
+    document.querySelectorAll(".tab").forEach((t) => {
+      const on = t.dataset.tab === tab;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+    });
     moveInk();
     renderFilters(); renderList();
   }
@@ -305,15 +368,29 @@
   function reference(p) {
     const a = p.authors || [];
     const who = a.length > 2 ? `${a[0]} et al.` : a.join(" and ");
-    return `${who ? who + " " : ""}(${p.year}). ${p.title}.${p.doi ? ` https://doi.org/${p.doi}` : ""}`;
+    return `${who ? who + " " : ""}(${yr(p.year)}). ${p.title}.${p.doi ? ` https://doi.org/${p.doi}` : ""}`;
   }
 
-  function openReader(i, order) {
+  function openReader(i, order, from) {
     READER_ORDER = order && order.includes(i) ? order : SOURCES.map((_, k) => k);
     READER_AT = READER_ORDER.indexOf(i);
-    drawReader();
     const dlg = $("reader");
-    if (!dlg.open) dlg.showModal();
+    const show = () => { drawReader(); if (!dlg.open) dlg.showModal(); };
+    // Morph the clicked thumbnail into the reader's page where the browser
+    // supports view transitions; otherwise the reader slides in.
+    if (!from || dlg.open || REDUCED.matches || !document.startViewTransition) { show(); return; }
+    from.style.viewTransitionName = "paper";
+    dlg.classList.add("vt");
+    const t = document.startViewTransition(() => {
+      from.style.viewTransitionName = "";
+      show();
+      $("r-sheet").style.viewTransitionName = "paper";
+    });
+    t.finished.finally(() => {
+      const sh = $("r-sheet");
+      if (sh) sh.style.viewTransitionName = "";
+      dlg.classList.toggle("vt", false);
+    });
   }
 
   function drawReader() {
@@ -324,22 +401,22 @@
     $("r-next").disabled = READER_AT >= n - 1;
 
     const kind = p.kind === "counter"
-      ? '<span class="lbl">Counter-evidence</span><span>Found by the search for critiques and failed replications</span>'
-      : `<span class="lbl">${esc(SIGNAL_NAME[p.label] || "Unscored")}</span><span>Paper ${p.idx + 1} of ${(RESULT.papers || []).length} retrieved</span>`;
+      ? '<span>Found by the search for critiques and failed replications</span>'
+      : `<span>Paper ${p.idx + 1} of ${(RESULT.papers || []).length} retrieved</span>`;
     const rel = p.reliability != null
       ? `<div class="r-score"><span class="big">${Number(p.reliability).toFixed(2)}</span>` +
         `<span class="meter-bar" title="Reliability score from 0 to 1"><span style="width:${Math.round(Math.max(0, Math.min(1, p.reliability)) * 100)}%"></span></span>` +
         `<p class="r-why">${esc(p.reason || "Reliability score from 0 to 1.")}</p></div>`
       : "";
-    const authors = (p.authors || []).length ? `<p class="r-authors">${esc(p.authors.join(", "))}</p>` : "";
     const source = { semantic_scholar: "Semantic Scholar", openalex: "OpenAlex" }[p.source] || p.source || "";
     const cited = citedIn(p);
     const L = p.links || {};
     const links = [
-      L.doi && `<a class="btn primary" href="${esc(L.doi)}" ${linkAttrs}>Open paper</a>`,
+      L.pdf && `<a class="btn primary" href="${esc(L.pdf)}" ${linkAttrs}>Read PDF</a>`,
+      L.doi && `<a class="btn${L.pdf ? "" : " primary"}" href="${esc(L.doi)}" ${linkAttrs}>Publisher page</a>`,
       L.semantic_scholar && `<a class="btn" href="${esc(L.semantic_scholar)}" ${linkAttrs}>Semantic Scholar</a>`,
       L.openalex && `<a class="btn" href="${esc(L.openalex)}" ${linkAttrs}>OpenAlex</a>`,
-      L.scholar && `<a class="btn" href="${esc(L.scholar)}" ${linkAttrs}>Find PDF on Google Scholar</a>`,
+      !L.pdf && L.scholar && `<a class="btn" href="${esc(L.scholar)}" ${linkAttrs}>Find PDF on Google Scholar</a>`,
       '<button type="button" class="btn" id="r-copy">Copy reference</button>',
     ].filter(Boolean).join("");
 
@@ -349,13 +426,11 @@
     body.classList.add("swap");
     body.innerHTML =
       `<div class="r-kind">${kind}</div>` +
-      `<h2 id="r-title">${esc(p.title)}</h2>${authors}` +
-      `<p class="r-meta">${esc(p.year)}, ${num(p.citations)} citations${source ? `, via ${esc(source)}` : ""}</p>` +
+      `<div class="desk">${sheet(p, "lg")}</div>` +
+      `<p class="r-meta">${num(p.citations)} citations${source ? `, found via ${esc(source)}` : ""}${L.pdf ? ", open-access PDF available" : ""}</p>` +
+      `<div class="r-links">${links}</div>` +
       rel +
-      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") +
-      "<h3>Abstract</h3>" +
-      (p.abstract ? `<p class="abstract">${esc(p.abstract)}</p>` : '<p class="muted">The source returned no abstract. Open the paper to read it.</p>') +
-      `<div class="r-links">${links}</div>`;
+      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "");
     body.scrollTop = 0;
     $("r-copy").addEventListener("click", (e) => copyText(reference(p), e.currentTarget, "Copied"));
   }
@@ -365,6 +440,28 @@
     if (next < 0 || next >= READER_ORDER.length) return;
     READER_AT = next;
     drawReader();
+  }
+
+  // ---------- citation preview on hover (mouse only) ----------
+  let peekTimer;
+  function showPeek(btn) {
+    const t = btn.dataset.target || "";
+    const p = t[0] === "P" ? SOURCES[Number(t.slice(1)) - 1] : null;
+    if (!p || p.kind !== "paper") return;
+    const peek = $("peek");
+    peek.innerHTML = sheet(p, "md");
+    peek.hidden = false;
+    const r = btn.getBoundingClientRect(), w = peek.offsetWidth, h = peek.offsetHeight;
+    const left = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), innerWidth - w - 12);
+    const top = r.top - h - 12 > 8 ? r.top - h - 12 : r.bottom + 12;
+    peek.style.left = `${left}px`; peek.style.top = `${top}px`;
+    requestAnimationFrame(() => peek.classList.add("on"));
+  }
+  function hidePeek() {
+    clearTimeout(peekTimer);
+    const peek = $("peek");
+    peek.classList.toggle("on", false);
+    peek.hidden = true;
   }
 
   // ---------- copy / download ----------
@@ -377,7 +474,7 @@
   function answerMarkdown() {
     const r = RESULT;
     const refs = (r.papers || []).map((p, i) => `${i + 1}. ${reference(p)}`).join("\n");
-    return `# ${$("q").value.trim()}\n\nVerdict: ${r.verdict}\n\n${r.answer}\n\n## Papers\n${refs}\n`;
+    return `# ${ASKED}\n\nVerdict: ${r.verdict}\n\n${r.answer}\n\n## Papers\n${refs}\n`;
   }
 
   // ---------- run ----------
@@ -440,7 +537,8 @@
   $("ask").addEventListener("submit", async (e) => {
     e.preventDefault();
     const question = q.value.trim();
-    if (!question) return;
+    if (!question || go.disabled) return;
+    ASKED = question;
     go.disabled = true; go.classList.add("busy"); go.querySelector(".go-label").textContent = "Researching";
     try { await run(question, $("decay").value); }
     catch (err) {
@@ -448,10 +546,18 @@
       $("error").textContent = err.message || String(err);
       $("error").classList.remove("hidden");
     }
-    finally { go.disabled = false; go.classList.toggle("busy", false); go.querySelector(".go-label").textContent = "Research"; }
+    finally { health(); go.disabled = false; go.classList.toggle("busy", false); go.querySelector(".go-label").textContent = "Research"; }
   });
 
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
+  document.querySelector(".tabs").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const tabs = [...document.querySelectorAll(".tab")];
+    const at = tabs.findIndex((t) => t.dataset.tab === TAB);
+    const next = tabs[(at + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    selectTab(next.dataset.tab);
+    next.focus();
+  });
   $("filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-filter]");
     if (b) { FILTER = b.dataset.filter; renderFilters(); renderList(); }
@@ -459,8 +565,35 @@
   $("sort").addEventListener("change", (e) => { SORT = e.target.value; renderList(); });
   $("list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-src]");
-    if (b) openReader(Number(b.dataset.src), VIEW);
+    if (b) openReader(Number(b.dataset.src), VIEW, b.classList.contains("thumb") ? b : null);
   });
+  document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => {
+    MODE = b.dataset.mode;
+    localStorage.setItem("recon-view", MODE);
+    renderList();
+  }));
+  // Thumbnails tilt toward the pointer (mouse only, and not with reduced motion).
+  $("list").addEventListener("pointermove", (e) => {
+    const t = e.target.closest(".thumb");
+    if (!t || !HOVER.matches || REDUCED.matches) return;
+    const r = t.getBoundingClientRect();
+    t.style.setProperty("--rx", `${((e.clientY - r.top) / r.height - 0.5) * -8}deg`);
+    t.style.setProperty("--ry", `${((e.clientX - r.left) / r.width - 0.5) * 10}deg`);
+  });
+  $("list").addEventListener("pointerout", (e) => {
+    const t = e.target.closest(".thumb");
+    if (t && !t.contains(e.relatedTarget)) { t.style.removeProperty("--rx"); t.style.removeProperty("--ry"); }
+  });
+  $("answer").addEventListener("pointerover", (e) => {
+    const b = e.target.closest("button.cite");
+    if (!b || !HOVER.matches) return;
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => showPeek(b), 220);
+  });
+  $("answer").addEventListener("pointerout", (e) => {
+    if (e.target.closest("button.cite")) hidePeek();
+  });
+  window.addEventListener("scroll", hidePeek, { passive: true });
   $("timeline").addEventListener("click", (e) => {
     const b = e.target.closest("[data-src]");
     if (!b) return;
@@ -471,6 +604,7 @@
   $("answer").addEventListener("click", (e) => {
     const b = e.target.closest("button.cite");
     if (!b) return;
+    hidePeek();
     const t = b.dataset.target, n = Number(t.slice(1)) - 1;
     if (t[0] === "P" && SOURCES[n] && SOURCES[n].kind === "paper") {
       openReader(n, SOURCES.map((_, k) => k).filter((k) => SOURCES[k].kind === "paper"));

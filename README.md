@@ -51,8 +51,9 @@ Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever
 - **Verdict:** the critic's verdict, how many citations match a retrieved paper, extra searches and run time.
 - **Evidence by year:** every paper and counter-evidence paper on one timeline, coloured by its reliability label and sized by citations, so old or contested evidence is visible at a glance.
 - **Answer:** citations are buttons that open the cited paper; citations that match no retrieved paper are marked in red. Copy the answer or download it as Markdown with a reference list.
-- **Sources:** papers, counter-evidence, web results and extracted claims, with label filters and sorting.
-- **Reader:** a side panel with the paper's authors, reliability score and the reason for its label, the answer sentences that cite it, the abstract, and links to the DOI, Semantic Scholar or OpenAlex, and a Google Scholar search. Arrow keys move between papers.
+- **Sources:** papers, counter-evidence, web results and extracted claims, with label filters and sorting. Switch between a compact list and a shelf of paper previews: each paper is drawn as a typeset page (venue, title, authors, abstract) that tilts toward the pointer.
+- **Citation previews:** hovering over a citation shows the cited paper as a small page.
+- **Reader:** a side panel that opens the paper as a full page, with a Read PDF button when OpenAlex or Semantic Scholar reports an open-access copy, the reliability score and the reason for its label, and the answer sentences that cite the paper. In browsers with view transitions the preview grows into the page; elsewhere the panel slides in. Arrow keys move between papers.
 
 The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. Fonts are bundled in `web/fonts/`: Geist for the interface and Newsreader for reading, both under the SIL Open Font License (license files alongside). It follows the system light or dark setting and works on phones.
 
@@ -181,7 +182,7 @@ Inputs follow the same rules as the UI. Three in-memory limits (per process) kee
 | Whole server | 100 questions a day (UTC) | `RECON_DAILY_LIMIT` | 429 until 00:00 UTC |
 | Running at once | 2 | `RECON_MAX_CONCURRENT` | 503 with `Retry-After: 60` |
 
-Rejected input and busy replies do not count toward the daily limit. `/health` reports `daily_remaining`. Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the per-client limit uses the forwarded client address.
+Rejected input and busy replies do not count toward the daily limit or the per-client limit. `/health` reports `daily_remaining`. Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the per-client limit uses the forwarded client address. If the host puts a CDN in front and sets its own client-address header (for example `True-Client-IP`), set `RECON_CLIENT_IP_HEADER` to that header instead; only do this when the host overwrites the header, or clients could forge it. The session log keeps the newest `RECON_MAX_LOG_ROWS` rows per table (default 5,000).
 
 ```bash
 docker build -t recon .

@@ -146,7 +146,13 @@ def take_budget() -> None:
 def client_key(request: Request) -> str:
     """Client address. Behind one reverse proxy set RECON_TRUST_PROXY=1: the
     last X-Forwarded-For entry is the address the proxy itself saw. Earlier
-    entries come from the client and could be forged to dodge the limit."""
+    entries come from the client and could be forged to dodge the limit.
+    When the host sets a header with the client address itself (for example
+    True-Client-IP behind a CDN), name it in RECON_CLIENT_IP_HEADER; only do
+    this when the host overwrites that header, or clients could forge it."""
+    header = os.getenv("RECON_CLIENT_IP_HEADER", "").strip().lower()
+    if header and request.headers.get(header):
+        return request.headers[header].split(",")[0].strip()
     if os.getenv("RECON_TRUST_PROXY") == "1":
         forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
         if forwarded:
@@ -187,6 +193,8 @@ def paper_links(p) -> dict:
         links["semantic_scholar"] = f"https://www.semanticscholar.org/paper/{quote(pid)}"
     if pid.startswith("openalex:https://openalex.org/W"):
         links["openalex"] = pid.removeprefix("openalex:")
+    if (getattr(p, "pdf_url", "") or "").startswith(("https://", "http://")):
+        links["pdf"] = p.pdf_url
     links["scholar"] = "https://scholar.google.com/scholar?q=" + quote(p.title or "")
     return links
 
@@ -196,7 +204,7 @@ def _paper(p, scores: dict) -> dict:
     return {"title": p.title, "year": p.year, "doi": p.doi or None, "citations": p.citation_count,
             "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
             "reason": rs.get("reason"), "authors": list(p.authors or [])[:12],
-            "abstract": (p.abstract or "")[:4000], "links": paper_links(p)}
+            "abstract": (p.abstract or "")[:4000], "venue": getattr(p, "venue", "") or "", "links": paper_links(p)}
 
 
 def _web(r) -> dict:
@@ -250,6 +258,11 @@ class _Static(StaticFiles):
         response = super().file_response(full_path, *args, **kwargs)
         if str(full_path).endswith(".woff2"):
             response.headers["content-type"] = "font/woff2"
+            response.headers["cache-control"] = "public, max-age=31536000, immutable"  # fonts never change
+        else:
+            # Revalidate the page's CSS and JS on every load (a cheap 304 when
+            # unchanged), so visitors never mix old and new files after a deploy.
+            response.headers["cache-control"] = "no-cache"
         return response
 
 
@@ -266,7 +279,7 @@ if _origins:
 
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
-    return FileResponse(os.path.join(WEB_DIR, "index.html"))
+    return FileResponse(os.path.join(WEB_DIR, "index.html"), headers={"cache-control": "no-cache"})
 
 
 @app.get("/health")
@@ -287,10 +300,10 @@ def _stream_fn():
 @app.post("/research")
 def research(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_fn)) -> dict:
     query, session_id, decay = _checked(req)
-    check_rate(request)  # after validation, so rejected input does not use up the quota
     state: dict = {}
-    with RunSlot():
-        take_budget()  # only counted once a slot is free, so a busy reply costs nothing
+    with RunSlot():  # a busy reply (503) costs no rate token and no budget
+        check_rate(request)  # after validation, so rejected input does not use up the quota
+        take_budget()
         try:
             for node, state in stream_fn(query=query, session_id=session_id, decay_config=decay):
                 pass
@@ -303,11 +316,12 @@ def research(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_f
 @app.post("/research/stream")
 def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_stream_fn)) -> StreamingResponse:
     query, session_id, decay = _checked(req)
-    check_rate(request)
-    # Take the slot now so a busy server answers 503 before the stream starts;
-    # the generator releases it when the stream ends or the client leaves.
+    # Take the slot first so a busy server answers 503 before the stream starts
+    # and without costing a rate token; the generator releases it when the
+    # stream ends or the client leaves.
     slot = RunSlot()
     try:
+        check_rate(request)
         take_budget()
     except HTTPException:
         slot.release()
