@@ -98,8 +98,10 @@ def _format_evidence(papers: list[Paper], web_results: list[WebResult]) -> str:
         author_str = ", ".join(authors)
         if len(p.authors) > 2:
             author_str += " et al."
+        flag = "    RETRACTED: do not use this paper as evidence; say it was retracted if you mention it.\n" \
+            if getattr(p, "is_retracted", False) else ""
         lines.append(
-            f"\n[{i}] {data(p.title, 300)}\n"
+            f"\n[{i}] {data(p.title, 300)}\n{flag}"
             f"    Authors: {author_str} | Year: {p.year} | Citations: {p.citation_count}\n"
             f"    Abstract: {data(p.abstract, 300)}"
         )

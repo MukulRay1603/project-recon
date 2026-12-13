@@ -225,12 +225,18 @@ def search_semantic_scholar(
     Search Semantic Scholar via direct HTTP request (avoids pagination bug).
     Returns a list of Paper objects sorted by hybrid_score descending.
     """
-    cache_key = _cache_key(f"s2v2_{query}_{limit}")
+    # v3: abstracts, PDF links and venues; the decay choice changes hybrid_score.
+    cache_key = _cache_key(f"s2v3_{query}_{limit}_{decay_config}")
     if use_cache:
         cached = _cache_get(cache_key)
         if cached:
-            logger.info(f"S2 cache hit: {query[:50]}")
-            return [Paper(**p) for p in cached]
+            fields = Paper.__dataclass_fields__
+            try:
+                papers = [Paper(**{k: v for k, v in p.items() if k in fields}) for p in cached]
+                logger.info(f"S2 cache hit: {query[:50]}")
+                return papers
+            except (TypeError, AttributeError):
+                logger.warning("S2 cache entry has an old format; fetching again")
 
     s2_key = os.getenv("S2_API_KEY")
     headers = {"x-api-key": s2_key} if s2_key else {}
@@ -335,6 +341,7 @@ def openalex_to_papers(query: str, results: list[dict], decay_config: str = "lin
             source="openalex",
             pdf_url=r.get("pdf_url") or "",
             venue=r.get("venue") or "",
+            is_retracted=bool(r.get("is_retracted")),
         ))
     papers.sort(key=lambda p: p.hybrid_score, reverse=True)
     return papers

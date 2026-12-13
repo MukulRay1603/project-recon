@@ -25,7 +25,7 @@
     <p class="lede">RECON searches recent papers, looks for critiques and failed replications, scores how current each source is, and writes an answer where every citation is checked.</p>
   </section>
 
-  <form id="ask" class="composer card" autocomplete="off">
+  <form id="ask" class="composer card" autocomplete="off" method="post" action="./">
     <label for="q" class="sr">Research question</label>
     <textarea id="q" name="q" rows="2" maxlength="500" required
       placeholder="Is batch normalization still needed in modern transformers?"></textarea>
@@ -85,10 +85,10 @@
 
       <aside class="card sources reveal" style="--d:3" aria-label="Sources">
         <div class="tabs" role="tablist">
-          <button role="tab" class="tab" data-tab="papers" aria-controls="list" aria-selected="true">Papers <span id="n-papers" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="counter" aria-controls="list" aria-selected="false">Counter <span id="n-counter" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="web" aria-controls="list" aria-selected="false">Web <span id="n-web" class="n"></span></button>
-          <button role="tab" class="tab" data-tab="claims" aria-controls="list" aria-selected="false">Claims <span id="n-claims" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="papers" aria-controls="panel" aria-selected="true">Papers <span id="n-papers" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="counter" aria-controls="panel" aria-selected="false">Counter <span id="n-counter" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="web" aria-controls="panel" aria-selected="false">Web <span id="n-web" class="n"></span></button>
+          <button role="tab" class="tab" data-tab="claims" aria-controls="panel" aria-selected="false">Claims <span id="n-claims" class="n"></span></button>
           <span class="tab-ink" aria-hidden="true"></span>
         </div>
         <div id="list-tools" class="list-tools">
@@ -106,7 +106,7 @@
             <option value="rel">Reliability</option>
           </select>
         </div>
-        <ul id="list" class="list" role="tabpanel" aria-label="Sources"></ul>
+        <div id="panel" role="tabpanel" aria-label="Sources"><ul id="list" class="list" aria-label="Sources"></ul></div>
       </aside>
     </div>
   </section>
@@ -114,7 +114,7 @@
   <section class="how">
     <h2>How it works</h2>
     <ol class="how-steps">
-      <li><b>Plan</b><span>The question is split into three sub-questions.</span></li>
+      <li><b>Plan</b><span>The question is split into two or three sub-questions.</span></li>
       <li><b>Search</b><span>OpenAlex, Semantic Scholar and the web, ranked by similarity, recency and citations.</span></li>
       <li><b>Counter-evidence</b><span>A separate search for critiques and failed replications.</span></li>
       <li><b>Critique</b><span>Each paper gets a reliability score; the critic searches again when evidence is stale or thin.</span></li>
@@ -125,7 +125,7 @@
 </main>
 
 <footer class="wrap foot">
-  RECON v2, open source. Questions are sent to the configured language model provider and kept in the server's session log, which is wiped when the server restarts. Do not enter private information.
+  RECON v2, open source. Questions are sent to the configured language model provider and kept in the server's session log (the newest 5,000 rows by default; on free hosts it is cleared when the server restarts). Do not enter private information.
 </footer>
 
 <dialog id="reader" class="reader" aria-labelledby="r-title">

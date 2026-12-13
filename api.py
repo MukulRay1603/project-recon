@@ -204,7 +204,8 @@ def _paper(p, scores: dict) -> dict:
     return {"title": p.title, "year": p.year, "doi": p.doi or None, "citations": p.citation_count,
             "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
             "reason": rs.get("reason"), "authors": list(p.authors or [])[:12],
-            "abstract": (p.abstract or "")[:4000], "venue": getattr(p, "venue", "") or "", "links": paper_links(p)}
+            "abstract": (p.abstract or "")[:4000], "venue": getattr(p, "venue", "") or "",
+            "retracted": bool(getattr(p, "is_retracted", False)), "links": paper_links(p)}
 
 
 def _web(r) -> dict:

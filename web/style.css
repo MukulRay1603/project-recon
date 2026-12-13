@@ -234,6 +234,15 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
 .s-DECLINING { --c: var(--decline); --cs: var(--decline-soft); }
 .s-SUPERSEDED { --c: var(--super); --cs: var(--super-soft); }
 .s-COUNTER { --c: var(--ink-2); --cs: var(--bg); }
+.s-RETRACTED { --c: #b42318; --cs: #fee4e2; }
+/* paper colours: the sheet stays white in both themes, so its tags use the light palette */
+.s-CURRENT { --pc: #12805c; } .s-FOUNDATIONAL { --pc: #6941c6; } .s-DECLINING { --pc: #b54708; }
+.s-SUPERSEDED { --pc: #c01048; } .s-COUNTER { --pc: #344054; } .s-RETRACTED { --pc: #b42318; }
+.thumb.s-RETRACTED .sheet::after, .sheet-lg.s-RETRACTED::after { content: "RETRACTED"; position: absolute; inset: 0; display: grid; place-items: center;
+  font: 800 2.6em/1 var(--sans); letter-spacing: .2em; color: rgba(180, 35, 24, .28); transform: rotate(-24deg); pointer-events: none; }
+.sheet-sm.s-RETRACTED::after { content: "RETRACTED"; position: absolute; inset: 0; display: grid; place-items: center;
+  font: 800 2.4em/1 var(--sans); letter-spacing: .16em; color: rgba(180, 35, 24, .3); transform: rotate(-28deg); pointer-events: none; }
+.facts li.warn, .facts li.warn b { color: var(--super); }
 
 /* ---------- reader ---------- */
 .reader { width: min(600px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border: 0;
@@ -310,9 +319,9 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
 .sheet { --paper: #fffefb; --paper-ink: #1b1f27; --paper-mute: #5d6472;
   position: relative; background: var(--paper); color: var(--paper-ink); border-radius: 3px; overflow: hidden; text-align: center;
   box-shadow: 0 1px 1px rgba(16, 24, 40, .06), 0 2px 4px rgba(16, 24, 40, .06), 0 12px 28px -10px rgba(16, 24, 40, .25); }
-.sheet::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--c, var(--none)); }
+.sheet::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--pc, var(--none)); }
 .sheet-tag { position: absolute; top: 10px; right: 10px; font: 600 .62rem/1 var(--sans); letter-spacing: .03em; padding: 3px 6px; border-radius: 4px;
-  background: color-mix(in srgb, var(--c, #98a2b3) 14%, #fff); color: color-mix(in srgb, var(--c, #475467) 85%, #000); }
+  background: color-mix(in srgb, var(--pc, #98a2b3) 12%, #fff); color: color-mix(in srgb, var(--pc, #475467) 88%, #000); }
 .sheet-run { margin: 0; font: italic 400 .8em/1.3 var(--serif); color: var(--paper-mute); }
 .sheet-title { margin: .7em 0 .45em; font: 600 1.55em/1.2 var(--serif); letter-spacing: -.005em; color: var(--paper-ink); font-variation-settings: "opsz" 36; text-wrap: balance; }
 .sheet-authors { margin: 0 0 1.1em; font: 400 .86em/1.4 var(--serif); color: var(--paper-ink); }

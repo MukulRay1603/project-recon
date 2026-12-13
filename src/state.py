@@ -20,6 +20,7 @@ class Paper:
     source: str = "semantic_scholar"  # or "web"
     pdf_url: str = ""   # open-access PDF, when the source reports one
     venue: str = ""     # journal or conference name
+    is_retracted: bool = False  # OpenAlex marks the work as retracted
 
 
 @dataclass

@@ -57,7 +57,7 @@ class ReliabilityScore:
     centrality: float             # normalized citation centrality
     recency: float                # linear decay recency signal
     coherence: float              # LLM content coherence [0, 1]
-    dominant_signal: str          # FOUNDATIONAL / CURRENT / DECLINING / SUPERSEDED
+    dominant_signal: str          # FOUNDATIONAL / CURRENT / DECLINING / SUPERSEDED / RETRACTED
     reason: str                   # one-line human-readable explanation
 
 
@@ -69,6 +69,19 @@ def _compute_centrality(citation_count: int, doi: str = "") -> float:
     """
     from src.openalex_utils import get_citation_centrality
     return get_citation_centrality(doi=doi, citation_count=citation_count)
+
+
+def _centrality_and_retraction(citation_count: int, doi: str = "") -> tuple[float, bool]:
+    """Citation centrality as in _compute_centrality, plus whether OpenAlex
+    marks the work as retracted, from the same single DOI lookup."""
+    import math
+
+    from src.openalex_utils import get_openalex_by_doi
+    info = get_openalex_by_doi(doi) if doi else None
+    count = (info or {}).get("citation_count")
+    if count is None:
+        count = citation_count or 0
+    return min(1.0, math.log1p(count) / math.log1p(10000)), bool((info or {}).get("is_retracted"))
 
 
 def _compute_recency(year: Optional[int]) -> float:
@@ -217,13 +230,17 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
     from concurrent.futures import ThreadPoolExecutor
 
     def _one(p):
-        return _compute_centrality(
+        return _centrality_and_retraction(
             citation_count=getattr(p, "citation_count", 0) or 0,
             doi=getattr(p, "doi", "") or "",
         )
 
     with ThreadPoolExecutor(max_workers=CENTRALITY_WORKERS) as pool:
-        centralities = list(pool.map(_one, papers))
+        looked_up = list(pool.map(_one, papers))
+    centralities = [c for c, _ in looked_up]
+    for p, (_, retracted) in zip(papers, looked_up):
+        if retracted:
+            p.is_retracted = True  # the synthesizer and the page read this flag
 
     # Step 2: Recency
     recencies = [_compute_recency(getattr(p, "year", None)) for p in papers]
@@ -244,6 +261,9 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
         score = W_CENTRALITY * c + W_RECENCY * r + W_COHERENCE * co
         dominant = _dominant_signal(score, c, r, co)
         reason = _build_reason(dominant, c, r, co, getattr(p, "year", None))
+        if getattr(p, "is_retracted", False):
+            score, dominant = 0.0, "RETRACTED"
+            reason = "Marked as retracted in OpenAlex. Do not rely on its findings."
 
         results[p.paper_id] = ReliabilityScore(
             score=round(score, 4),

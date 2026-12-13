@@ -149,3 +149,29 @@ def test_log_tables_keep_only_newest_rows(monkeypatch, tmp_path):
     with memory._get_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM session_turns").fetchone()[0] == 3
         assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 3
+
+
+def test_retracted_paper_scores_zero_and_is_flagged(monkeypatch):
+    from src import openalex_utils, reliability
+    from src.state import Paper
+    monkeypatch.setattr(openalex_utils, "get_openalex_by_doi",
+                        lambda doi: {"citation_count": 500, "is_retracted": doi == "10.1/bad"})
+    good = Paper(title="G", abstract="a", year=2023, citation_count=5, paper_id="g", doi="10.1/good")
+    bad = Paper(title="B", abstract="a", year=2023, citation_count=5, paper_id="b", doi="10.1/bad")
+    scores = reliability.score_papers([good, bad], "q", use_llm=False)
+    assert scores["b"].dominant_signal == "RETRACTED" and scores["b"].score == 0.0 and bad.is_retracted
+    assert scores["g"].dominant_signal != "RETRACTED" and not good.is_retracted
+
+
+def test_openalex_parse_reads_retraction_flag():
+    from src.openalex_utils import _parse_work
+    w = {"title": "T", "publication_year": 2020, "is_retracted": True, "authorships": []}
+    assert _parse_work(w)["is_retracted"] is True
+
+
+def test_old_s2_cache_entries_with_unknown_fields_still_load(monkeypatch):
+    from src import retriever_utils as ru
+    old = [{"title": "T", "abstract": "a", "year": 2020, "citation_count": 1, "paper_id": "x", "dropped_field": 1}]
+    monkeypatch.setattr(ru, "_cache_get", lambda k: old)
+    out = ru.search_semantic_scholar("q", decay_config="linear")
+    assert [p.paper_id for p in out] == ["x"]

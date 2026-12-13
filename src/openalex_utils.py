@@ -116,6 +116,7 @@ def _parse_work(work: dict) -> Optional[dict]:
         "doi": doi,
         "pdf_url": pdf_url,
         "venue": venue,
+        "is_retracted": bool(work.get("is_retracted")),
         "abstract": abstract,
         "citation_count": citation_count,
         "authors": authors_str,
@@ -136,7 +137,7 @@ def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY,
         "search": query,
         "filter": "type:article",
         "per-page": max_results,
-        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location,best_oa_location",
+        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location,best_oa_location,is_retracted",
     }
     if sort:  # e.g. "cited_by_count:desc"; default is OpenAlex relevance ranking
         params["sort"] = sort
@@ -168,7 +169,7 @@ def get_openalex_by_doi(doi: str) -> Optional[dict]:
 
     params = {
         "filter": f"doi:{clean_doi}",
-        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships",
+        "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,is_retracted",
     }
     data = _safe_get(f"{OPENALEX_BASE}/works", params)
     if not data:

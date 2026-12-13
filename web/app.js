@@ -34,6 +34,7 @@
     ["FOUNDATIONAL", "Foundational"],
     ["DECLINING", "Declining"],
     ["SUPERSEDED", "Superseded"],
+    ["RETRACTED", "Retracted"],
   ];
   const SIGNAL_NAME = Object.fromEntries(SIGNALS);
 
@@ -41,7 +42,7 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (n) => Number(n || 0).toLocaleString("en-US");
   const yr = (y) => (Number(y) > 0 ? String(y) : "n.d.");
-  const signalClass = (p) => (p.kind === "counter" ? "s-COUNTER" : p.label ? `s-${p.label}` : "");
+  const signalClass = (p) => (p.retracted ? "s-RETRACTED" : p.kind === "counter" ? "s-COUNTER" : p.label ? `s-${p.label}` : "");
   const linkAttrs = 'target="_blank" rel="noopener noreferrer"';
 
   // ---------- state ----------
@@ -54,7 +55,12 @@
   let SORT = "rank";
   let READER_ORDER = [];   // SOURCES indexes the reader steps through
   let READER_AT = -1;
-  let MODE = localStorage.getItem("recon-view") === "shelf" ? "shelf" : "list";  // list or shelf
+  // Storage can be blocked (cookies turned off, old Safari private mode): never let it stop the page.
+  const store = {
+    get(k, area = "localStorage") { try { return window[area].getItem(k); } catch { return null; } },
+    set(k, v, area = "localStorage") { try { window[area].setItem(k, v); } catch { /* not saved */ } },
+  };
+  let MODE = store.get("recon-view") === "shelf" ? "shelf" : "list";  // list or shelf
   const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
   const HOVER = matchMedia("(hover: hover) and (pointer: fine)");
 
@@ -160,6 +166,8 @@
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",
       `<li><b>${esc(res.retries)}</b> extra searches</li>`,
+      ...(SOURCES.some((p) => p.retracted)
+        ? [`<li class="warn"><b>${SOURCES.filter((p) => p.retracted).length}</b> retracted, marked in red</li>`] : []),
       `<li><b>${(res.latency_ms / 1000).toFixed(1)} s</b></li>`,
     ];
     $("verdict").style.setProperty("--tone", `var(--${{ "tone-good": "current", "tone-warn": "decline", "tone-bad": "super" }[tone] || "accent"})`);
@@ -265,6 +273,7 @@
     return [p.venue || src, Number(p.year) > 0 ? p.year : ""].filter(Boolean).join(", ");
   }
   function tagFor(p) {
+    if (p.retracted) return "Retracted";
     return p.kind === "counter" ? "Counter-evidence" : SIGNAL_NAME[p.label] || "Unscored";
   }
   function sheet(p, size) {
@@ -359,7 +368,7 @@
     // Sentences, taken line by line so headings and bullets stay separate.
     const sentences = esc(RESULT.answer || "").split("\n")
       .map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && l !== "---")
-      .flatMap((l) => l.split(/(?<=[.!?])\s+(?=[A-Z])/));
+      .flatMap((l) => l.replace(/([.!?])\s+(?=[A-Z])/g, "$1\u0000").split("\u0000"));
     const hit = (s) => [...s.matchAll(/\[([^\[\]]{1,120})\]/g)].some((m) =>
       citeTarget(m[1]) === target || keys.some((k) => m[1].includes(k) && !/^\d+$/.test(k)));
     return sentences.filter(hit).slice(0, 4).map((s) => inline(s.replace(/^[-*•#\s]+/, "")));
@@ -389,7 +398,6 @@
     t.finished.finally(() => {
       const sh = $("r-sheet");
       if (sh) sh.style.viewTransitionName = "";
-      dlg.classList.toggle("vt", false);
     });
   }
 
@@ -440,6 +448,9 @@
     if (next < 0 || next >= READER_ORDER.length) return;
     READER_AT = next;
     drawReader();
+    const other = d > 0 ? $("r-prev") : $("r-next");
+    if ((d > 0 ? $("r-next") : $("r-prev")).disabled && document.activeElement !== other
+        && (document.activeElement === document.body || document.activeElement?.disabled)) other.focus();
   }
 
   // ---------- citation preview on hover (mouse only) ----------
@@ -453,7 +464,7 @@
     peek.hidden = false;
     const r = btn.getBoundingClientRect(), w = peek.offsetWidth, h = peek.offsetHeight;
     const left = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), innerWidth - w - 12);
-    const top = r.top - h - 12 > 8 ? r.top - h - 12 : r.bottom + 12;
+    const top = Math.max(8, Math.min(r.top - h - 12 > 8 ? r.top - h - 12 : r.bottom + 12, innerHeight - h - 8));
     peek.style.left = `${left}px`; peek.style.top = `${top}px`;
     requestAnimationFrame(() => peek.classList.add("on"));
   }
@@ -478,7 +489,11 @@
   }
 
   // ---------- run ----------
+  let hideTimer;
+  const IDLE_MS = 240000;  // give up if the stream sends nothing for 4 minutes
   async function run(question, decay) {
+    clearTimeout(hideTimer);
+    hidePeek();
     $("error").classList.add("hidden");
     $("result").classList.add("hidden");
     $("progress").classList.remove("hidden");
@@ -487,7 +502,7 @@
     const r = await fetch(`${API}/research/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, decay, session_id: sessionStorage.getItem("recon-session") || null }),
+      body: JSON.stringify({ question, decay, session_id: store.get("recon-session", "sessionStorage") || null }),
     });
     if (!r.ok) {
       let detail = `Request failed (${r.status}).`;
@@ -496,9 +511,13 @@
     }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
-    let buf = "", got = false;
+    let buf = "", got = false, idle;
+    const stalled = new Promise((_, no) => { idle = () => { clearTimeout(idle.t); idle.t = setTimeout(() => no(new Error("The server stopped responding. Try again.")), IDLE_MS); }; });
+    stalled.catch(() => {});
+    try {
     for (;;) {
-      const { value, done: end } = await reader.read();
+      idle();
+      const { value, done: end } = await Promise.race([reader.read(), stalled]);
       if (end) break;
       buf += dec.decode(value, { stream: true });
       let i;
@@ -507,15 +526,16 @@
         const ev = (block.match(/^event: (.*)$/m) || [])[1];
         const data = (block.match(/^data: (.*)$/m) || [])[1];
         if (!ev || !data) continue;
-        const payload = JSON.parse(data);
+        let payload;
+        try { payload = JSON.parse(data); } catch { throw new Error("The server sent a reply the page could not read. Try again."); }
         if (ev === "step") {
           if (payload.node !== "session_loader") done.push(payload);
           showSteps(done, payload.next);
         } else if (ev === "result") {
           got = true;
           showSteps(done, null);
-          setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
-          if (payload.session_id) sessionStorage.setItem("recon-session", payload.session_id);
+          hideTimer = setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
+          if (payload.session_id) store.set("recon-session", payload.session_id, "sessionStorage");
           render(payload);
         } else if (ev === "error") {
           throw new Error(payload.detail || "The pipeline failed.");
@@ -523,6 +543,10 @@
       }
     }
     if (!got) throw new Error("The connection closed before a result arrived. Try again.");
+    } finally {
+      clearTimeout(idle.t);
+      reader.cancel().catch(() => {});
+    }
   }
 
   // ---------- wiring ----------
@@ -569,7 +593,7 @@
   });
   document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => {
     MODE = b.dataset.mode;
-    localStorage.setItem("recon-view", MODE);
+    store.set("recon-view", MODE);
     renderList();
   }));
   // Thumbnails tilt toward the pointer (mouse only, and not with reduced motion).
@@ -625,6 +649,7 @@
   function closeReader() {
     const dlg = $("reader");
     if (!dlg.open || dlg.classList.contains("closing")) return;
+    dlg.classList.toggle("vt", false);  // the morph is over; let the close animation run
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) { dlg.close(); return; }
     dlg.classList.add("closing");
     setTimeout(() => { dlg.classList.toggle("closing", false); dlg.close(); }, 200);

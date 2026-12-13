@@ -38,6 +38,8 @@ reliability = 0.4 x citation_centrality + 0.3 x recency + 0.3 x content_coherenc
 
 Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever its age), CURRENT, DECLINING or SUPERSEDED. The critic returns STALE when the mean reliability of the retrieved papers is below 0.50.
 
+Papers that OpenAlex marks as retracted get the label RETRACTED and a score of 0. The flag comes from the same DOI lookup that fetches citation counts, so it costs no extra request. The writer is told not to use them as evidence, and the page marks them in red.
+
 **Safeguards around the LLM:**
 
 - **Citation check:** every `[Author, Year]` or `[3]` citation in the answer is matched against the papers the LLM was shown. Citations that match nothing are listed under the answer, and the share that match is shown with the verdict.
@@ -195,7 +197,8 @@ The image is built in CI; it has not been run with a live LLM yet.
 
 - Contradiction detection was 0 of 30 in the last measured run. Similarity search returns papers that agree with each other. The counter-evidence step was added to address this and has not yet been measured.
 - The citation check matches surname and year, and recognises the common forms (`[e.g., Vaswani et al., 2017]`, `[van der Berg et al., 2020]`, `[1-3]`). It catches invented sources, but not a real paper cited for something it does not say.
-- Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers.
+- Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers. The weights and label thresholds are set by hand and have not been checked against a labelled set of superseded results.
+- The retraction check relies on OpenAlex's flag and only covers papers with a DOI.
 - The LLM sees paper abstracts and the user's question. That text is fenced and labelled as data in every prompt, which narrows prompt injection but cannot rule it out. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
 - Retrieval depends on free public APIs with rate limits. When a source fails, RECON continues with fewer papers instead of stopping.
 
