@@ -10,9 +10,10 @@ def test_stream_recon_yields_each_node(monkeypatch, tmp_path):
     monkeypatch.setattr(g, "counter_evidence_node", lambda s: {**s, "opposing_papers": []})
     monkeypatch.setattr(g, "critic_node", lambda s: {"critic_verdict": "PASS", "retry_count": 0})
     monkeypatch.setattr(g, "synthesizer_node", lambda s: {**s, "synthesized_position": "done"})
+    monkeypatch.setattr(g, "verifier_node", lambda s: {"support_check": [], "citation_stance": {}})
     events = list(g.stream_recon("q", "", "linear"))
     nodes = [n for n, _ in events]
-    assert nodes == ["session_loader", "planner", "retriever", "counter_evidence", "critic", "synthesizer", "__done__"]
+    assert nodes == ["session_loader", "planner", "retriever", "counter_evidence", "critic", "synthesizer", "verifier", "__done__"]
     final = events[-1][1]
     assert final["synthesized_position"] == "done" and final["critic_verdict"] == "PASS"
     assert final["latency_ms"] > 0

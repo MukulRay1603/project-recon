@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src import llm_config
+from src import llm_config, verify
 from src.validation import DECAY_OPTIONS, MAX_QUERY_CHARS, validate_inputs
 
 load_dotenv()
@@ -213,6 +213,12 @@ def _web(r) -> dict:
     return {"title": r.title, "url": url, "snippet": r.snippet, "year": r.inferred_year, "source": r.source}
 
 
+def _with_stance(papers: list[dict], stance: dict) -> list[dict]:
+    for i, p in enumerate(papers):
+        p["stance"] = stance.get(str(i))
+    return papers
+
+
 def result_json(state: dict) -> dict:
     scores = state.get("paper_reliability_scores") or {}
     return {
@@ -221,10 +227,13 @@ def result_json(state: dict) -> dict:
         "retries": state.get("retry_count", 0),
         "answer": state.get("synthesized_position", ""),
         "claims": [c.__dict__ for c in state.get("claim_confidences") or []],
-        "papers": [_paper(p, scores) for p in state.get("retrieved_papers") or []],
+        "papers": _with_stance([_paper(p, scores) for p in state.get("retrieved_papers") or []],
+                               state.get("citation_stance") or {}),
         "counter_evidence": [_paper(p, {}) for p in state.get("opposing_papers") or []],
         "web": [_web(r) for r in (state.get("web_results") or [])[:3]],
         "citation_check": state.get("citation_check") or {},
+        "support": state.get("support_check") or [],
+        "support_summary": verify.summary(state.get("support_check") or []),
         "trace": state.get("trace") or [],
         "latency_ms": round(state.get("latency_ms", 0.0), 1),
         "session_id": state.get("session_id", ""),
@@ -241,6 +250,8 @@ def next_step(node: str, state: dict) -> str | None:
         return "synthesizer" if done else "retry_retriever"
     if node == "retry_retriever":
         return "critic"
+    if node == "synthesizer":
+        return "verifier" if verify.enabled() else None
     if node in PIPELINE[:-1]:
         return PIPELINE[PIPELINE.index(node) + 1]
     return None

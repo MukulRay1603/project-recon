@@ -12,6 +12,7 @@ from src.agents.retriever import retriever_node
 from src.agents.synthesizer import synthesizer_node
 from src.memory import init_db, load_session
 from src.state import ResearchState, Verdict
+from src.verify import verifier_node
 from src.tracing import traced
 
 load_dotenv()
@@ -158,6 +159,7 @@ def build_graph() -> StateGraph:
     graph.add_node("critic", traced("critic", critic_node))
     graph.add_node("retry_retriever", traced("retry_retriever", retry_retriever_node))
     graph.add_node("synthesizer", traced("synthesizer", synthesizer_node))
+    graph.add_node("verifier", traced("verifier", verifier_node))
 
     # Linear flow: session_loader → planner → retriever → critic
     graph.set_entry_point("session_loader")
@@ -179,8 +181,9 @@ def build_graph() -> StateGraph:
     # Retry loop: retry_retriever → critic
     graph.add_edge("retry_retriever", "critic")
 
-    # Synthesizer is terminal
-    graph.add_edge("synthesizer", END)
+    # The verifier checks the written answer against the papers' text, then ends.
+    graph.add_edge("synthesizer", "verifier")
+    graph.add_edge("verifier", END)
 
     return graph.compile()
 
@@ -214,6 +217,8 @@ def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchSt
         "citation_check": {},
         "trace": [],
         "reliability_history": [],
+        "support_check": [],
+        "citation_stance": {},
     }
 
 

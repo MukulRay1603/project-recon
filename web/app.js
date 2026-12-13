@@ -13,15 +13,24 @@
     critic: "Scoring reliability",
     retry_retriever: "Searching again with rewritten questions",
     synthesizer: "Writing the cited answer",
+    verifier: "Checking the answer against the papers",
   };
-  // Five stages shown in the stepper; a retry search counts as Search.
+  // Stages shown in the stepper; a retry search counts as Search.
   const STAGES = [
     ["plan", "Plan", ["planner"]],
     ["search", "Search", ["retriever", "retry_retriever"]],
     ["counter", "Counter-evidence", ["counter_evidence"]],
     ["critic", "Critique", ["critic"]],
     ["write", "Write", ["synthesizer"]],
+    ["verify", "Verify", ["verifier"]],
   ];
+  const SUPPORT = {
+    SUPPORTED: ["v-good", "Supported"],
+    PARTIAL: ["v-warn", "Partly supported"],
+    NOT_SUPPORTED: ["v-bad", "Not supported"],
+    UNCHECKED: ["v-none", "Not judged"],
+    NO_TEXT: ["v-none", "No text to check"],
+  };
   const VERDICT = {
     PASS: ["tone-good", "The evidence looks current and consistent."],
     FORCED_PASS: ["tone-warn", "Answered after the maximum number of searches, so the evidence may be thin."],
@@ -161,10 +170,13 @@
     const [tone, text] = VERDICT[res.verdict] || ["tone-info", ""];
     const papers = res.papers || [];
     const counter = res.counter_evidence || [];
+    const ss = res.support_summary || {};
     const facts = [
       `<li><b>${papers.length}</b> papers</li>`,
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",
+      ...(ss.checked ? [`<li><b>${ss.supported} of ${ss.checked}</b> cited claims backed by the paper text</li>`] : []),
+      ...(ss.not_supported ? [`<li class="warn"><b>${ss.not_supported}</b> not backed, see Checks</li>`] : []),
       `<li><b>${esc(res.retries)}</b> extra searches</li>`,
       ...(SOURCES.some((p) => p.retracted)
         ? [`<li class="warn"><b>${SOURCES.filter((p) => p.retracted).length}</b> retracted, marked in red</li>`] : []),
@@ -183,6 +195,7 @@
     $("n-counter").textContent = counter.length;
     $("n-web").textContent = (res.web || []).length;
     $("n-claims").textContent = (res.claims || []).length;
+    $("n-checks").textContent = (res.support || []).length;
     $("result").classList.remove("hidden");  // shown first so the timeline can measure its width
     renderTimeline();
     selectTab("papers");
@@ -313,11 +326,31 @@
       `<span class="m">${lbl}<span>${who}${yr(p.year)}</span><span>${num(p.citations)} cites</span>${rel}</span></button></li>`;
   }
 
+  // One support check: the answer sentence, the verdict and the closest passage.
+  function checkRow(r, inReader = false) {
+    const p = SOURCES[r.paper] || {};
+    const [cls, name] = SUPPORT[r.verdict] || SUPPORT.UNCHECKED;
+    const why = r.verdict === "UNCHECKED" ? "No language model reply, so only the closest passage is shown."
+      : r.verdict === "NO_TEXT" ? "The paper has no abstract or open full text to check." : r.reason;
+    return `<li class="static chk ${cls}"><span class="vpill">${esc(name)}</span>` +
+      `<p class="chk-s">${esc(r.sentence)}</p>` +
+      (r.passage ? `<blockquote class="chk-q">${esc(r.passage)}</blockquote>` : "") +
+      `<span class="m">${why ? `${esc(why)} ` : ""}From the ${esc(r.source)} of ` +
+      (inReader ? "this paper." : `<button type="button" class="linkish" data-src="${r.paper}">${esc(p.title || "the paper")}</button>.`) +
+      "</span></li>";
+  }
+
   function renderList() {
     const list = $("list");
     list.className = "list";
     document.querySelectorAll(".mode").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === MODE)));
-    $("list-tools").classList.toggle("hidden", TAB === "claims" || TAB === "web");
+    $("list-tools").classList.toggle("hidden", TAB === "claims" || TAB === "web" || TAB === "checks");
+    if (TAB === "checks") {
+      VIEW = SOURCES.map((p, i) => i).filter((i) => SOURCES[i].kind === "paper");
+      list.innerHTML = (RESULT.support || []).map(checkRow).join("") ||
+        '<li class="empty">No cited sentences to check.</li>';
+      return;
+    }
     if (TAB === "claims") {
       list.innerHTML = (RESULT.claims || []).map((c) =>
         `<li class="static">${esc(c.text)}<span class="m">${c.flagged ? '<span class="flag">Contested</span>, ' : ""}` +
@@ -438,9 +471,35 @@
       `<p class="r-meta">${num(p.citations)} citations${source ? `, found via ${esc(source)}` : ""}${L.pdf ? ", open-access PDF available" : ""}</p>` +
       `<div class="r-links">${links}</div>` +
       rel +
-      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "");
+      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") +
+      supportBlock(p) + stanceBlock(p);
     body.scrollTop = 0;
     $("r-copy").addEventListener("click", (e) => copyText(reference(p), e.currentTarget, "Copied"));
+  }
+
+  function supportBlock(p) {
+    if (p.kind !== "paper") return "";
+    const rows = (RESULT.support || []).filter((r) => r.paper === p.idx);
+    if (!rows.length) return "";
+    return `<h3>Does the paper back the answer?</h3><ul class="list r-checks">${rows.map((r) => checkRow(r, true)).join("")}</ul>`;
+  }
+
+  function stanceBlock(p) {
+    const s = p.stance;
+    if (!s || !s.total) return "";
+    const pct = (n) => `${(100 * n) / s.total}%`;
+    const ex = (s.examples || []).map((e) =>
+      `<li class="st-${e.stance}"><span class="vpill">${e.stance === "contrasting" ? "Contrasting" : "Supporting"}</span>` +
+      `<p>${esc(e.text)}</p><span class="m">${esc(e.title)} (${yr(e.year)})</span></li>`).join("");
+    return `<h3>How later papers cite it</h3>` +
+      `<div class="stance" role="img" aria-label="${s.supporting} supporting, ${s.contrasting} contrasting, ${s.mentioning} mentioning">` +
+      `<span class="st-s" style="width:${pct(s.supporting)}"></span><span class="st-c" style="width:${pct(s.contrasting)}"></span>` +
+      `<span class="st-m" style="width:${pct(s.mentioning)}"></span></div>` +
+      `<p class="stance-key"><span class="st-s">${s.supporting} supporting</span><span class="st-c">${s.contrasting} contrasting</span>` +
+      `<span class="st-m">${s.mentioning} mentioning</span></p>` +
+      `<p class="m stance-note">From ${s.total} citing sentences in Semantic Scholar, sorted by ` +
+      `${s.method === "keyword" ? "phrases such as \u201cfailed to replicate\u201d (not confirmed by the language model)" : "the language model, after a phrase filter"}.</p>` +
+      (ex ? `<ul class="r-stance">${ex}</ul>` : "");
   }
 
   function stepReader(d) {
@@ -485,7 +544,10 @@
   function answerMarkdown() {
     const r = RESULT;
     const refs = (r.papers || []).map((p, i) => `${i + 1}. ${reference(p)}`).join("\n");
-    return `# ${ASKED}\n\nVerdict: ${r.verdict}\n\n${r.answer}\n\n## Papers\n${refs}\n`;
+    const checks = (r.support || []).filter((c) => SUPPORT[c.verdict]).map((c) =>
+      `- ${SUPPORT[c.verdict][1]}: ${c.sentence} (paper ${c.paper + 1}, ${c.source})`).join("\n");
+    return `# ${ASKED}\n\nVerdict: ${r.verdict}\n\n${r.answer}\n\n## Papers\n${refs}\n` +
+      (checks ? `\n## Support check\n${checks}\n` : "");
   }
 
   // ---------- run ----------

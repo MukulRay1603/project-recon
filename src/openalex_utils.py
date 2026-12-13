@@ -38,6 +38,9 @@ def _headers() -> dict:
 def _safe_get(url: str, params: dict) -> Optional[dict]:
     """Single GET with timeout and error handling. Returns parsed JSON or None."""
     try:
+        key = _get_api_key()
+        if key:  # OpenAlex documents the key as a query parameter; the header is kept for older setups
+            params = {**params, "api_key": key}
         resp = requests.get(url, params=params, headers=_headers(), timeout=TIMEOUT)
         if resp.status_code == 200:
             return resp.json()

@@ -117,7 +117,7 @@ textarea::placeholder { color: var(--slate); opacity: .7; }
 .bar span { display: block; height: 100%; width: 0; border-radius: 3px; transition: width .6s var(--ease);
   background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent)); background-size: 200% 100%; animation: flow 1.6s linear infinite; }
 @keyframes flow { to { background-position: -200% 0; } }
-.stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .stepper li { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--slate); min-width: 0; white-space: nowrap; }
 .stepper li::before { content: ""; flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--rule-2); background: var(--surface);
   transition: background .25s, border-color .25s; }
@@ -282,7 +282,7 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
 /* ---------- how it works ---------- */
 .how { margin: 72px 0 8px; padding-top: 28px; border-top: 1px solid var(--rule); }
 .how h2 { font: 500 1.4rem/1.2 var(--serif); margin: 0 0 18px; }
-.how-steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.how-steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .how-steps li { counter-increment: s; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-md); padding: 14px; font-size: .84rem; color: var(--ink-2); }
 .how-steps li::before { content: counter(s); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; margin-bottom: 10px;
   background: var(--accent-soft); color: var(--accent); font-size: .74rem; font-weight: 600; }
@@ -299,7 +299,7 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
   .composer-bar { padding-left: 10px; }
   .field { font-size: .78rem; }
   .btn.primary kbd { display: none; }
-  .stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .stepper { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .stepper li { flex-direction: column; align-items: flex-start; font-size: .7rem; gap: 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
   .stepper .ms { margin-left: 0; }
   .verdict { grid-template-columns: 1fr; padding: 16px; }
@@ -391,4 +391,49 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
   .sheet-lg { font-size: 14px; padding: 28px 20px 22px; }
   .desk::before, .desk::after { display: none; }
   .list.shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* support check and citation stance */
+.v-good { --v: var(--current); --vs: var(--current-soft); }
+.v-warn { --v: var(--decline); --vs: var(--decline-soft); }
+.v-bad { --v: var(--super); --vs: var(--super-soft); }
+.v-none { --v: var(--slate); --vs: var(--bg); }
+.vpill { display: inline-block; font: 600 .68rem/1 var(--sans); letter-spacing: .02em; padding: 3px 7px; border-radius: 5px;
+  background: var(--vs, var(--bg)); color: var(--v, var(--slate)); }
+.list .chk { border-left: 3px solid var(--v, var(--rule)); }
+.chk-s { margin: 8px 0 6px; font: 400 .98rem/1.5 var(--serif); color: var(--ink); }
+.chk-q { margin: 0 0 6px; padding: 8px 10px; font: 400 .84rem/1.55 var(--serif); color: var(--ink-2); background: var(--raised);
+  border-radius: var(--r-sm); max-height: 9.5em; overflow: auto; }
+.linkish { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.r-checks { max-height: none; padding: 0; }
+.stance { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--bg); margin: 4px 0 8px; }
+.stance span { display: block; height: 100%; }
+.stance .st-s, .stance-key .st-s::before { background: var(--current); }
+.stance .st-c, .stance-key .st-c::before { background: var(--super); }
+.stance .st-m, .stance-key .st-m::before { background: var(--none); }
+.stance-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: .8rem; color: var(--ink-2); }
+.stance-key span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.stance-note { font-size: .75rem; color: var(--slate); margin: 6px 0 10px; }
+.r-stance { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.r-stance li { padding: 10px 12px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--rule); }
+.r-stance li p { margin: 6px 0 4px; font: 400 .9rem/1.55 var(--serif); color: var(--ink); }
+.r-stance li .m { font-size: .74rem; color: var(--slate); }
+.r-stance .st-contrasting .vpill { background: var(--super-soft); color: var(--super); }
+.r-stance .st-supporting .vpill { background: var(--current-soft); color: var(--current); }
+/* six stages: stack the dot over the label before the row gets cramped */
+@media (max-width: 1100px) {
+  .stepper li { flex-direction: column; align-items: flex-start; gap: 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+  .stepper .ms { margin-left: 0; }
+}
+/* five tabs: tighter, and scroll sideways rather than clip on narrow panels */
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 1 0 auto; padding-inline: 3px; font-size: .8rem; }
+.tab .n { margin-left: 3px; padding: 1px 5px; min-width: 18px; }
+@media (max-width: 640px) {
+  .stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; }
+  .stepper li { overflow-wrap: normal; }
+  .tab { font-size: .74rem; padding-inline: 2px; }
+  .tab .n { margin-left: 2px; padding: 1px 4px; min-width: 16px; }
 }

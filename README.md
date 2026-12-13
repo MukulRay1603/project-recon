@@ -13,7 +13,7 @@ Standard retrieval-augmented generation (RAG) ranks papers by similarity to the 
 ## How it works
 
 ```
-session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesizer -> END
+session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesizer -> verifier -> END
                                                                |
                                                retry_retriever (at most 2 retries)
 ```
@@ -25,6 +25,7 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 | Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
 | Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
 | Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
+| Verifier | Checks the written answer against the papers' own text, and reads how later papers cite each cited paper (below). Turn off with `RECON_VERIFY=0`. |
 
 **Reliability score** (`src/reliability.py`), per paper:
 
@@ -39,6 +40,13 @@ reliability = 0.4 x citation_centrality + 0.3 x recency + 0.3 x content_coherenc
 Each paper gets a label: FOUNDATIONAL (highly cited and still coherent, whatever its age), CURRENT, DECLINING or SUPERSEDED. The critic returns STALE when the mean reliability of the retrieved papers is below 0.50.
 
 Papers that OpenAlex marks as retracted get the label RETRACTED and a score of 0. The flag comes from the same DOI lookup that fetches citation counts, so it costs no extra request. The writer is told not to use them as evidence, and the page marks them in red.
+
+**Verifier** (`src/verify.py`). The citation check above only confirms that a cited paper was retrieved. The verifier checks what the paper says:
+
+- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB and 30 pages, public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the closest passage, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against it. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
+- **Citation stance:** for each cited paper, up to 100 sentences in which later papers cite it come from Semantic Scholar. Phrases such as "failed to replicate" or "consistent with" pick candidates, and an LLM call confirms which are supporting or contrasting. Without an LLM the phrase match is shown and labelled as such.
+
+Measured on one paper (Hoffmann et al., 2022, 48,346 characters of text, cold cache, no LLM key): 8.7 to 11.6 s to download and read the PDF, 2.3 s for the passage search including loading the model, 0.7 s for the citation contexts (`scripts/live_checks/check_verify_live.py`).
 
 **Safeguards around the LLM:**
 
@@ -83,7 +91,7 @@ Pick one LLM option in `.env`:
 | Local model with Ollama | `RECON_LLM_PROVIDER=ollama`, `pip install langchain-ollama`, `ollama pull qwen3:4b` | Free, runs on your machine |
 | Any OpenAI-compatible endpoint | `RECON_LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `RECON_LLM_MODEL`, `RECON_LLM_BASE_URL`, `pip install langchain-openai` | Depends on the provider |
 
-Optional keys: `S2_API_KEY` (Semantic Scholar, faster rate limit), `OPENALEX_API_KEY` (free, larger daily budget), `TAVILY_API_KEY` (web search fallback). Keys are read only from environment variables or `.env`, which git ignores. The app never shows a key, only whether one is set.
+Optional keys: `S2_API_KEY` (Semantic Scholar, faster rate limit), `OPENALEX_API_KEY` (free at openalex.org/settings/api; without it every caller on the same network shares one small daily budget, which a public deployment uses up quickly), `TAVILY_API_KEY` (web search fallback). Keys are read only from environment variables or `.env`, which git ignores. The app never shows a key, only whether one is set.
 
 Only the Groq path has been run end to end. The Ollama and OpenAI-compatible paths are covered by configuration tests only.
 
@@ -162,6 +170,19 @@ The report gives the mean, minimum and maximum over runs for these metrics:
 
 The per-question CSVs are committed with the report.
 
+### Reliability labels against known replacements
+
+`eval/superseded/pairs.json` holds 14 pairs of papers, each with a question and a sourced reason. In 11 pairs the later paper replaced the older one's result (Chinchilla and Kaplan's scaling laws, diffusion models and GANs, the Transformer and recurrent translation models, and others). In 3 control pairs a later paper proposed a replacement that did not displace the original (Adam and AMSGrad, batch normalization and SELU, ResNet and FractalNet). Without the controls, a rule that always prefers newer papers would score perfectly. `python eval/superseded/run.py` fetches each paper from OpenAlex and scores the pair for its question.
+
+Measured December 2026 without the LLM coherence rating (`--no-llm`, citation centrality and recency only; results in `eval/superseded/results/`):
+
+| Pairs | Ranked correctly | Older paper flagged | Notes |
+|---|---|---|---|
+| 11 replaced | 11 of 11 | 10 of 11 | Kaplan et al. (2020) was labelled FOUNDATIONAL; 2 of the 11 replacements were labelled DECLINING |
+| 3 controls | 1 of 3 | 3 of 3 (all wrong) | Adam, batch normalization and ResNet were all labelled DECLINING |
+
+Without the LLM rating the score mostly prefers newer papers. The FOUNDATIONAL label needs a coherence rating of at least 0.65, and the recency value used in its place stays below that for papers older than 7 years. The app always uses the LLM rating; that run needs a language model key and has not been done yet.
+
 ## HTTP API and Docker
 
 ```bash
@@ -199,6 +220,8 @@ The image is built in CI; it has not been run with a live LLM yet.
 - The citation check matches surname and year, and recognises the common forms (`[e.g., Vaswani et al., 2017]`, `[van der Berg et al., 2020]`, `[1-3]`). It catches invented sources, but not a real paper cited for something it does not say.
 - Reliability depends on an LLM rating of each abstract and on citation counts, which favour older papers. The weights and label thresholds are set by hand and have not been checked against a labelled set of superseded results.
 - The retraction check relies on OpenAlex's flag and only covers papers with a DOI.
+- The support check judges each sentence against one passage. A claim spread over several passages can be marked PARTIAL or NOT_SUPPORTED when the paper does back it, and papers without an open PDF are checked against the abstract only. Its agreement with human judgement has not been measured.
+- Citation stance covers what Semantic Scholar indexes; most citing sentences only mention a paper, so the supporting and contrasting counts are small. The phrase list and the LLM classification have not been measured against labelled data.
 - The LLM sees paper abstracts and the user's question. That text is fenced and labelled as data in every prompt, which narrows prompt injection but cannot rule it out. Answers are rendered as sanitized Markdown, and all other page content is HTML-escaped.
 - Retrieval depends on free public APIs with rate limits. When a source fails, RECON continues with fewer papers instead of stopping.
 

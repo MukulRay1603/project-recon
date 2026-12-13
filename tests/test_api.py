@@ -95,7 +95,8 @@ def test_next_step_routing():
     assert api.next_step("critic", {"critic_verdict": "STALE", "retry_count": 1}) == "retry_retriever"
     assert api.next_step("critic", {"critic_verdict": "STALE", "retry_count": 2}) == "synthesizer"
     assert api.next_step("retry_retriever", {}) == "critic"
-    assert api.next_step("synthesizer", {}) is None
+    assert api.next_step("synthesizer", {}) == "verifier"
+    assert api.next_step("verifier", {}) is None
 
 
 def test_client_key_uses_proxy_hop_not_client_header(monkeypatch):

@@ -1,0 +1,117 @@
+{
+  "description": "Pairs of an older paper and the later work that replaced its main result or method as the answer to the question. Used to check whether RECON's reliability scores rank the replacement above the older paper and whether the older paper is labelled DECLINING or SUPERSEDED. Papers are OpenAlex work IDs, resolved and checked by title in December 2026. A FOUNDATIONAL label on an old paper is defensible for some questions; the script reports it separately. Pairs with kind 'control' are the reverse case: a later paper proposed a replacement that did not displace the original, so the original should not be flagged. Without them, a rule that always prefers newer papers would score perfectly. IDs starting with doi: are looked up by DOI.",
+  "pairs": [
+    {
+      "id": "scaling-laws",
+      "question": "How should model size and training tokens be balanced for compute-optimal language model training?",
+      "old": "W3001279689",
+      "new": "W7133225605",
+      "why": "Hoffmann et al. (2022) found that the allocation in Kaplan et al. (2020) leaves large models undertrained, and that parameters and training tokens should be scaled in equal proportion.",
+      "kind": "replaced"
+    },
+    {
+      "id": "gan-vs-ldm",
+      "question": "What is the state of the art for high-fidelity image generation?",
+      "old": "W4298289240",
+      "new": "W4312933868",
+      "why": "Diffusion models overtook GANs on image synthesis benchmarks (Dhariwal and Nichol, 2021), and latent diffusion (Rombach et al., 2022) became the standard approach for high-resolution generation.",
+      "kind": "replaced"
+    },
+    {
+      "id": "dcgan-vs-diffusion",
+      "question": "Which generative models produce the highest quality ImageNet samples?",
+      "old": "W2173520492",
+      "new": "W3162926177",
+      "why": "Dhariwal and Nichol (2021) report better FID than the best GANs on ImageNet with diffusion models.",
+      "kind": "replaced"
+    },
+    {
+      "id": "bidaf-vs-bert",
+      "question": "Which model performs best on extractive question answering benchmarks such as SQuAD?",
+      "old": "W2551396370",
+      "new": "W2963341956",
+      "why": "BERT (Devlin et al., 2019) surpassed BiDAF-based systems on SQuAD 1.1 and 2.0.",
+      "kind": "replaced"
+    },
+    {
+      "id": "deepspeech-vs-whisper",
+      "question": "What is the most robust approach to automatic speech recognition?",
+      "old": "W1922655562",
+      "new": "W4311000453",
+      "why": "Whisper (Radford et al., 2022/2023) trained on 680,000 hours of weakly supervised audio and replaced earlier end-to-end systems such as Deep Speech as the reference for robust recognition.",
+      "kind": "replaced"
+    },
+    {
+      "id": "bahdanau-vs-transformer",
+      "question": "What architecture gives the best results for neural machine translation?",
+      "old": "W2133564696",
+      "new": "W2626778328",
+      "why": "The Transformer (Vaswani et al., 2017) outperformed attention-based recurrent models on WMT 2014 English-German and English-French.",
+      "kind": "replaced"
+    },
+    {
+      "id": "seq2seq-vs-transformer",
+      "question": "Are recurrent sequence-to-sequence models the best architecture for machine translation?",
+      "old": "W2130942839",
+      "new": "W2626778328",
+      "why": "The Transformer (Vaswani et al., 2017) replaced LSTM sequence-to-sequence models as the standard translation architecture.",
+      "kind": "replaced"
+    },
+    {
+      "id": "rcnn-vs-rtdetr",
+      "question": "What is the state of the art in real-time object detection?",
+      "old": "W2102605133",
+      "new": "W4402754006",
+      "why": "R-CNN (Girshick et al., 2014) was replaced by faster region and single-stage detectors; RT-DETR (Zhao et al., 2024) reports real-time detection that beats YOLO detectors.",
+      "kind": "replaced"
+    },
+    {
+      "id": "word2vec-vs-bert",
+      "question": "What is the best way to obtain word representations for downstream NLP tasks?",
+      "old": "W1614298861",
+      "new": "W2963341956",
+      "why": "Contextual representations from pretrained transformers such as BERT replaced static word2vec embeddings on downstream benchmarks.",
+      "kind": "replaced"
+    },
+    {
+      "id": "alexnet-vs-convnextv2",
+      "question": "What architectures achieve the best ImageNet classification accuracy?",
+      "old": "W3147600416",
+      "new": "W4386076493",
+      "why": "AlexNet (2012) has long been surpassed; ConvNeXt V2 (Woo et al., 2023) is a recent convolutional architecture with far higher ImageNet accuracy.",
+      "kind": "replaced"
+    },
+    {
+      "id": "alphago-vs-muzero",
+      "question": "What is the strongest learning approach for playing Go?",
+      "old": "W2257979135",
+      "new": "W2989847975",
+      "why": "AlphaGo was superseded by AlphaGo Zero and AlphaZero, which beat it without human data; MuZero (Schrittwieser et al., 2020) matched AlphaZero in Go while learning its own model of the rules.",
+      "kind": "replaced"
+    },
+    {
+      "id": "bn-vs-selu",
+      "kind": "control",
+      "question": "Is batch normalization still a standard way to train deep convolutional networks?",
+      "old": "doi:10.48550/arxiv.1502.03167",
+      "new": "doi:10.48550/arxiv.1706.02515",
+      "why": "Self-normalizing networks (Klambauer et al., 2017) proposed SELU activations instead of explicit normalization; batch normalization stayed in wide use in convolutional networks while SELU saw limited adoption."
+    },
+    {
+      "id": "resnet-vs-fractalnet",
+      "kind": "control",
+      "question": "Do residual connections help train very deep networks?",
+      "old": "W2194775991",
+      "new": "doi:10.48550/arxiv.1605.07648",
+      "why": "FractalNet (Larsson et al., 2017) trained very deep networks without residual connections, but residual connections remained the standard design."
+    },
+    {
+      "id": "adam-vs-amsgrad",
+      "kind": "control",
+      "question": "Is Adam a reliable default optimizer for deep learning?",
+      "old": "doi:10.48550/arxiv.1412.6980",
+      "new": "W2785523195",
+      "why": "AMSGrad (Reddi et al., 2018) fixed a flaw in Adam's convergence proof, but Adam and its AdamW variant remained the default optimizers in practice."
+    }
+  ]
+}
