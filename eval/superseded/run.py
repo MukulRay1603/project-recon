@@ -32,6 +32,9 @@ sys.path.insert(0, ROOT)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import requests  # noqa: E402
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(os.path.join(ROOT, ".env"))
 
 from src import llm_config  # noqa: E402
 from src.openalex_utils import _parse_work  # noqa: E402

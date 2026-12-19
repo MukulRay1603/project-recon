@@ -174,14 +174,14 @@ The per-question CSVs are committed with the report.
 
 `eval/superseded/pairs.json` holds 14 pairs of papers, each with a question and a sourced reason. In 11 pairs the later paper replaced the older one's result (Chinchilla and Kaplan's scaling laws, diffusion models and GANs, the Transformer and recurrent translation models, and others). In 3 control pairs a later paper proposed a replacement that did not displace the original (Adam and AMSGrad, batch normalization and SELU, ResNet and FractalNet). Without the controls, a rule that always prefers newer papers would score perfectly. `python eval/superseded/run.py` fetches each paper from OpenAlex and scores the pair for its question.
 
-Measured December 2026 without the LLM coherence rating (`--no-llm`, citation centrality and recency only; results in `eval/superseded/results/`):
+Measured December 2026, one run each (results in `eval/superseded/results/`). The app uses the LLM rating; the first row shows the score without it.
 
-| Pairs | Ranked correctly | Older paper flagged | Notes |
-|---|---|---|---|
-| 11 replaced | 11 of 11 | 10 of 11 | Kaplan et al. (2020) was labelled FOUNDATIONAL; 2 of the 11 replacements were labelled DECLINING |
-| 3 controls | 1 of 3 | 3 of 3 (all wrong) | Adam, batch normalization and ResNet were all labelled DECLINING |
+| Run | Replaced pairs ranked correctly | Older paper flagged as DECLINING or SUPERSEDED | Controls ranked correctly | Control originals kept (not flagged) |
+|---|---|---|---|---|
+| Without LLM rating (`--no-llm`) | 11 of 11 | 10 of 11 | 1 of 3 | 0 of 3 |
+| With LLM rating (openai/gpt-oss-120b on Groq) | 11 of 11 | 4 of 11 | 2 of 3 | 3 of 3 |
 
-Without the LLM rating the score mostly prefers newer papers. The FOUNDATIONAL label needs a coherence rating of at least 0.65, and the recency value used in its place stays below that for papers older than 7 years. The app always uses the LLM rating; that run needs a language model key and has not been done yet.
+Without the LLM rating the score mostly prefers newer papers: the FOUNDATIONAL label needs a coherence rating of at least 0.65, and the recency value used in its place stays below that for papers older than 7 years, so Adam, batch normalization and ResNet were all flagged. With the LLM rating the controls are kept, and every replacement still outscores the paper it replaced, but 7 of the 11 replaced papers are labelled FOUNDATIONAL rather than flagged. The label reads "highly cited and still coherent", which is defensible for papers such as word2vec or the original Transformer translation work; the ranking, not the label, is what separates them. The one wrong control is Adam against AMSGrad, where AMSGrad scored 0.78 against 0.73. Fourteen pairs is a small set, so these are indications, not rates.
 
 ## HTTP API and Docker
 
