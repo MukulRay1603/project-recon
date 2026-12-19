@@ -14,7 +14,9 @@ account is needed.
 from __future__ import annotations
 
 import contextvars
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -37,6 +39,9 @@ def _usage_from_result(response) -> tuple[int, int]:
     return inp, out
 
 
+_lock = threading.Lock()
+
+
 class UsageCallback(BaseCallbackHandler):
     """Adds each LLM call's token usage to the current node's trace entry."""
 
@@ -45,9 +50,20 @@ class UsageCallback(BaseCallbackHandler):
         if entry is None:
             return
         inp, out = _usage_from_result(response)
-        entry["llm_calls"] += 1
-        entry["input_tokens"] += inp
-        entry["output_tokens"] += out
+        with _lock:  # calls from worker threads add to the same entry
+            entry["llm_calls"] += 1
+            entry["input_tokens"] += inp
+            entry["output_tokens"] += out
+
+
+class Pool(ThreadPoolExecutor):
+    """A thread pool whose tasks see the caller's trace entry, so LLM calls
+    made in worker threads are counted for the step that started them
+    (plain threads start with an empty context)."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        ctx = contextvars.copy_context()
+        return super().submit(ctx.run, fn, *args, **kwargs)
 
 
 USAGE_CALLBACK = UsageCallback()

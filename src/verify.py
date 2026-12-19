@@ -25,7 +25,7 @@ import logging
 import os
 import re
 import socket
-from concurrent.futures import ThreadPoolExecutor
+from src.tracing import Pool as ThreadPoolExecutor
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
@@ -217,12 +217,13 @@ class SupportItem(BaseModel):
 
 SUPPORT_SYSTEM = """You check whether a passage from a research paper supports a claim that cites it.
 
-For each numbered item you get a claim and the passage of the cited paper that is closest to it.
+For each numbered item you get a claim and evidence from the cited paper: its abstract and the
+excerpts of its text closest to the claim.
 Answer with:
-  SUPPORTED: the passage states or directly implies the claim.
-  PARTIAL: the passage supports part of the claim, or a weaker version of it.
-  NOT_SUPPORTED: the passage does not back the claim, or says something different.
-Judge only from the passage. Be strict about numbers, comparisons and scope.
+  SUPPORTED: the evidence states or directly implies the claim.
+  PARTIAL: the evidence supports part of the claim, or a weaker version of it.
+  NOT_SUPPORTED: the evidence does not back the claim, or says something different.
+Judge only from the evidence. Be strict about numbers, comparisons and scope.
 
 Output ONLY a JSON array: [{"claim_index": 1, "verdict": "SUPPORTED", "reason": "one short sentence"}]
 """ + DATA_RULE
@@ -245,25 +246,29 @@ def _shortlist(sentence: str, cands: list[str], k: int = SHORTLIST) -> list[str]
     return [cands[i] for i in sorted(scored[:k])]
 
 
-def _best_passages(items: list[tuple[str, list[str]]]) -> list[tuple[str, float]]:
-    """For each (sentence, candidate passages), the closest passage and its cosine."""
+EVIDENCE_PASSAGES = 2  # excerpts per claim sent to the judge, besides the abstract
+
+
+def _best_passages(items: list[tuple[str, list[str]]], k: int = 1) -> list[tuple[str, float, list[str]]]:
+    """For each (sentence, candidate passages): the closest passage, its
+    cosine, and the next k-1 closest passages."""
     from src.embeddings import get_embedder
 
     short = [(s, _shortlist(s, ps)) for s, ps in items]
     unique = list(dict.fromkeys(p for _, ps in short for p in ps))
     if not unique:
-        return [("", 0.0) for _ in items]
+        return [("", 0.0, []) for _ in items]
     emb = get_embedder()
     sv = emb.encode([s for s, _ in short])
     pv = dict(zip(unique, emb.encode(unique)))
     out = []
     for i, (_, ps) in enumerate(short):
         if not ps:
-            out.append(("", 0.0))
+            out.append(("", 0.0, []))
             continue
         sims = [float(pv[p] @ sv[i]) for p in ps]
-        j = max(range(len(ps)), key=sims.__getitem__)
-        out.append((ps[j], sims[j]))
+        order = sorted(range(len(ps)), key=sims.__getitem__, reverse=True)
+        out.append((ps[order[0]], sims[order[0]], [ps[j] for j in order[1:k]]))
     return out
 
 
@@ -284,7 +289,7 @@ def judge_support(pairs: list[tuple[str, str]], invoke=None) -> list[Optional[di
 
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    body = "\n\n".join(f"Item {i}\nClaim: {data(c, 400)}\nPassage: {data(p, 900)}"
+    body = "\n\n".join(f"Item {i}\nClaim: {data(c, 400)}\nEvidence: {data(p, 2400)}"
                        for i, (c, p) in enumerate(pairs, 1))
     try:
         items = invoke_parsed(invoke, [SystemMessage(content=SUPPORT_SYSTEM), HumanMessage(content=body)],
@@ -318,10 +323,25 @@ def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=
             items.append((sent, cands))
     if not rows:
         return []
-    best = _best_passages(items)
-    verdicts = judge_support([(r["sentence"], b[0]) for r, b in zip(rows, best) if b[0]], invoke=invoke)
+    best = _best_passages(items, k=EVIDENCE_PASSAGES)
+
+    def evidence(r, passage, extra):
+        # One excerpt alone often missed the result the claim cites (for
+        # example the definition of a method instead of its benchmark), so
+        # the judge also sees the abstract and the next closest excerpt.
+        paper = shown[r["paper"]]
+        abstract = (paper.abstract or "").strip()
+        parts = [f"Title: {paper.title}"] if paper.title else []
+        if r["source"] == "abstract":
+            return "\n".join(parts + [f"Abstract: {abstract or passage}"])
+        parts += ([f"Abstract: {abstract[:700]}"] if abstract else []) + [f"Excerpt: {passage}"]
+        parts += [f"Excerpt: {e}" for e in extra]
+        return "\n".join(parts)
+
+    verdicts = judge_support([(r["sentence"], evidence(r, b[0], b[2])) for r, b in zip(rows, best) if b[0]],
+                             invoke=invoke)
     it = iter(verdicts)
-    for r, (passage, sim) in zip(rows, best):
+    for r, (passage, sim, _) in zip(rows, best):
         r["passage"] = passage[:900]
         r["similarity"] = round(sim, 3)
         v = next(it) if passage else None
@@ -501,16 +521,20 @@ def verifier_node(state: dict) -> dict:
     answer = state.get("synthesized_position") or ""
     links = (state.get("citation_check") or {}).get("links") or {}
     papers = list(state.get("retrieved_papers") or [])[:8]
-    support, stance = [], {}
-    try:
-        support = support_check(answer, links, papers)
-    except Exception:  # noqa: BLE001
-        logger.exception("Support check failed")
-    try:
-        cited = sorted({int(t[1:]) - 1 for t in links.values() if t.startswith("P")})
-        stance = citation_stance(papers, cited)
-    except Exception:  # noqa: BLE001
-        logger.exception("Citation stance failed")
+    cited = sorted({int(t[1:]) - 1 for t in links.values() if t.startswith("P") and t[1:].isdigit()})
+
+    def _guard(label, fn, empty):
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001
+            logger.exception(f"{label} failed")
+            return empty
+
+    # The two checks use different sources (PDFs, Semantic Scholar), so they run at once.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        support_job = pool.submit(_guard, "Support check", lambda: support_check(answer, links, papers), [])
+        stance_job = pool.submit(_guard, "Citation stance", lambda: citation_stance(papers, cited), {})
+        support, stance = support_job.result(), stance_job.result()
     return {"support_check": support, "citation_stance": {str(k): v for k, v in stance.items()}}
 
 

@@ -46,6 +46,7 @@
     <button type="button" class="chip ex">Is speculative decoding lossless in practice?</button>
     <button type="button" class="chip ex">Does dropout still help when training large language models?</button>
     <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
+    <button type="button" id="demo" class="chip demo">See a saved example run</button>
   </div>
 
   <section id="progress" class="card progress hidden" aria-label="Progress">
@@ -57,6 +58,7 @@
   <section id="error" class="alert hidden" role="alert"></section>
 
   <section id="result" class="result hidden">
+    <p id="example-note" class="example-note hidden" role="note"></p>
     <div id="verdict" class="card verdict reveal" style="--d:0"></div>
 
     <figure class="card timeline-card reveal" style="--d:1">
@@ -141,6 +143,7 @@
 </dialog>
 
 <div id="peek" class="peek" hidden aria-hidden="true"></div>
+<script src="static/config.js"></script>
 <script src="static/app.js"></script>
 </body>
 </html>

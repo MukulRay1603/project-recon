@@ -195,3 +195,35 @@ def test_pdf_link_only_for_http_urls():
     ok = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="x", pdf_url="https://arxiv.org/pdf/1")
     bad = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="x", pdf_url="javascript:alert(1)")
     assert api.paper_links(ok)["pdf"] == "https://arxiv.org/pdf/1" and "pdf" not in api.paper_links(bad)
+
+
+def _stream_with_verifier(**kwargs):
+    p = Paper(title="P", abstract="a", year=2024, citation_count=3, paper_id="p1", doi="10.1/x")
+    state = {"session_id": kwargs["session_id"], "trace": [{"node": "synthesizer", "ms": 1.0}],
+             "critic_verdict": "PASS", "synthesized_position": "answer [1]", "retrieved_papers": [p]}
+    yield "synthesizer", dict(state)
+    state.update(support_check=[{"sentence": "s", "paper": 0, "verdict": "SUPPORTED", "source": "abstract"}],
+                 citation_stance={"0": {"supporting": 1}}, latency_ms=50.0)
+    yield "verifier", dict(state)
+    yield "__done__", state
+
+
+def test_stream_sends_answer_before_checks(client, monkeypatch):
+    import json as _json
+    monkeypatch.setattr(api.verify, "enabled", lambda: True)
+    api.app.dependency_overrides[api._stream_fn] = lambda: _stream_with_verifier
+    text = client.post("/research/stream", json={"question": "q?"}).text
+    blocks = [b for b in text.split("\n\n") if b.startswith("event: ")]
+    kinds = [b.split("\n")[0][7:] for b in blocks]
+    assert kinds == ["step", "result", "step", "checks"]
+    early = _json.loads(blocks[1].split("data: ", 1)[1])
+    assert early["checks_pending"] is True and early["answer"] == "answer [1]" and early["support"] == []
+    checks = _json.loads(blocks[3].split("data: ", 1)[1])
+    assert checks["support_summary"]["supported"] == 1 and checks["stance"] == {"0": {"supporting": 1}}
+
+
+def test_stream_without_verifier_sends_one_result(client, monkeypatch):
+    monkeypatch.setattr(api.verify, "enabled", lambda: False)
+    api.app.dependency_overrides[api._stream_fn] = lambda: _stream_with_verifier
+    text = client.post("/research/stream", json={"question": "q?"}).text
+    assert text.count("event: result") == 1 and "event: checks" not in text

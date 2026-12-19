@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 # How many results to fetch per sub-question per source
 S2_LIMIT_PER_QUESTION = 4
-OA_LIMIT_PER_QUESTION = 3  # per OpenAlex list (two lists per sub-question)
+OA_LIMIT_PER_QUESTION = 5
+OA_LIMIT_QUESTION = 8      # one extra OpenAlex search on the user's own question
 WEB_LIMIT_PER_QUESTION = 3
 # Sub-questions are retrieved concurrently. S2 calls still respect the
 # process-wide rate limiter in retriever_utils; set to 1 for the old
@@ -39,6 +40,14 @@ def _to_search_query(question: str) -> str:
         "the current state of", "published in", "for llms", "in llms",
         "papers on", "research on", "advances in", "challenges in",
         "were", "was", "the", "a", "an", "in", "of", "for", "on",
+        # Function words. Without them "Is batch normalization still needed
+        # in modern transformers?" became "is batch normalization still needed
+        # modern" and the 6-word cap cut "transformers", the word that mattered.
+        "is", "are", "be", "been", "do", "does", "did", "can", "could", "should",
+        "would", "will", "there", "whether", "still", "really", "actually", "nowadays",
+        "today", "now", "it", "its", "this", "that", "these", "those", "and", "or",
+        "to", "with", "by", "from", "at", "as", "than", "any", "how", "what", "why",
+        "when", "which", "who", "we", "i", "you",
     ]
     q = question.lower().strip().rstrip("?")
     for sw in stopwords:
@@ -78,51 +87,47 @@ def retriever_node(state: ResearchState) -> ResearchState:
 
     from src import openalex_utils
 
-    def _retrieve_one(indexed_question):
-        i, question = indexed_question
-        logger.info(f"Retriever: searching for sub-question {i+1}: {question[:60]}")
-        keyword_query = _to_search_query(question) or question
-        logger.info(f"  keyword query: '{keyword_query}'")
-        # Each source is optional: a failure costs that source's papers, not the run.
+    def _safe(label, fn, *args, **kwargs):
+        # Each source is optional: a failure costs that source's results, not the run.
         try:
-            papers = search_semantic_scholar(
-                keyword_query,
-                limit=S2_LIMIT_PER_QUESTION,
-                decay_config=decay_config,
-            )
+            return fn(*args, **kwargs)
         except Exception as e:
-            logger.warning(f"Semantic Scholar search failed for '{keyword_query[:40]}': {e}")
-            papers = []
-        # OpenAlex is queried for every sub-question, not only as a fallback:
-        # without an S2 key the public S2 pool often answers 429, and OpenAlex
-        # is free with a 10 requests/second per-IP limit.
-        # Two OpenAlex lists: relevance-ranked finds recent work, most-cited
-        # finds the foundational papers that relevance ranking alone missed
-        # (measured: relevance-only gave 0 FOUNDATIONAL labels in 24 papers).
-        oa_raw = []
-        for sort in (None, "cited_by_count:desc"):
-            try:
-                oa_raw += openalex_utils.search_openalex(
-                    keyword_query, max_results=OA_LIMIT_PER_QUESTION, sort=sort)
-            except Exception as e:
-                logger.warning(f"OpenAlex search failed for '{keyword_query[:40]}': {e}")
-        try:
-            oa_papers = openalex_to_papers(question, oa_raw, decay_config)
-        except Exception as e:
-            logger.warning(f"OpenAlex ranking failed for '{keyword_query[:40]}': {e}")
-            oa_papers = []
-        try:
-            web_results = search_web(question, limit=WEB_LIMIT_PER_QUESTION)
-        except Exception as e:
-            logger.warning(f"Web search failed for '{question[:40]}': {e}")
-            web_results = []
-        return papers + oa_papers, web_results
+            logger.warning(f"{label} failed: {e}")
+            return []
 
-    # Fetch in parallel; pool.map returns results in sub-question order, so
-    # de-duplication below is deterministic and identical to a sequential loop.
-    workers = max(1, min(RETRIEVAL_WORKERS, len(sub_questions)))
+    # Every source call for every sub-question runs at once; Semantic Scholar
+    # calls still queue on the shared rate limiter in retriever_utils. Papers
+    # come back unscored and are ranked together below, in one embedding batch.
+    # OpenAlex uses its relevance ranking only. A most-cited list used to run
+    # as well, but sorting a keyword match by citations returned famous papers
+    # on any topic (BERT, Adam, "Attention Is All You Need" for most ML
+    # questions). The user's own question gets one extra OpenAlex search,
+    # since the sub-questions are paraphrases of it.
+    jobs = []
+    original = state.get("original_query") or ""
+    if original and not state.get("_retry"):
+        oq = _to_search_query(original) or original
+        jobs.append((0, "oa", lambda oq=oq: openalex_to_papers(
+            oq, _safe("OpenAlex", openalex_utils.search_openalex, oq, max_results=OA_LIMIT_QUESTION),
+            decay_config, embed=False)))
+    for i, question in enumerate(sub_questions):
+        kq = _to_search_query(question) or question
+        logger.info(f"Retriever: sub-question {i+1}: {question[:60]} -> '{kq}'")
+        jobs.append((i, "s2", lambda kq=kq: _safe("Semantic Scholar", search_semantic_scholar, kq,
+                                                   limit=S2_LIMIT_PER_QUESTION, decay_config=decay_config,
+                                                   embed=False)))
+        jobs.append((i, "oa", lambda kq=kq: openalex_to_papers(
+            kq, _safe("OpenAlex", openalex_utils.search_openalex, kq,
+                      max_results=OA_LIMIT_PER_QUESTION), decay_config, embed=False)))
+        jobs.append((i, "web", lambda q=question: _safe("Web search", search_web, q, limit=WEB_LIMIT_PER_QUESTION)))
+
+    workers = max(1, min(RETRIEVAL_WORKERS * 4, len(jobs)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        per_question = list(pool.map(_retrieve_one, enumerate(sub_questions)))
+        outputs = list(pool.map(lambda job: _safe("Source", job[2]), jobs))
+    # Grouped back by sub-question, in order, so de-duplication is deterministic.
+    per_question = [([], []) for _ in sub_questions]
+    for (i, kind, _), out in zip(jobs, outputs):
+        per_question[i][1 if kind == "web" else 0].extend(out or [])
 
     for papers, web_results in per_question:
         for p in papers:
@@ -141,8 +146,13 @@ def retriever_node(state: ResearchState) -> ResearchState:
                 seen_urls.add(r.url)
                 all_web.append(r)
 
-    # Sort papers by hybrid score descending
-    all_papers.sort(key=lambda p: p.hybrid_score, reverse=True)
+    # Score every candidate against the user's question; drop off-topic ones.
+    from src import relevance
+
+    found = len(all_papers)
+    all_papers = relevance.rank(all_papers, state.get("original_query") or " ".join(sub_questions),
+                                decay_config)
+    logger.info(f"Retriever: {found} candidates, {len(all_papers)} kept after relevance ranking")
 
     # Build citation graph from retrieved papers
     citation_graph = build_citation_graph(all_papers)

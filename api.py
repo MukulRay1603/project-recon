@@ -240,6 +240,22 @@ def result_json(state: dict) -> dict:
     }
 
 
+def checks_json(state: dict) -> dict:
+    """What the verifier adds, sent after the answer so the page can show the
+    answer without waiting for the paper-text checks."""
+    return {
+        "support": state.get("support_check") or [],
+        "support_summary": verify.summary(state.get("support_check") or []),
+        "stance": state.get("citation_stance") or {},
+        "trace": state.get("trace") or [],
+        "latency_ms": round(state.get("latency_ms", 0.0), 1),
+    }
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
 PIPELINE = ["session_loader", "planner", "retriever", "counter_evidence", "critic"]
 
 
@@ -294,8 +310,38 @@ def index() -> FileResponse:
     return FileResponse(os.path.join(WEB_DIR, "index.html"), headers={"cache-control": "no-cache"})
 
 
+_warm_lock = threading.Lock()
+_warm_started = False
+
+
+def _warm_up() -> None:
+    """Load the embedding model and the pipeline once, in the background, so
+    the first question after a cold start does not pay for it (measured
+    4.4 s for the model alone). The host's health check and the page's status
+    check both call /health, which starts this."""
+    global _warm_started
+    if os.environ.get("RECON_WARMUP", "1") == "0":
+        return
+    with _warm_lock:
+        if _warm_started:
+            return
+        _warm_started = True
+
+    def run():
+        try:
+            from src.embeddings import get_embedder
+            import src.graph  # noqa: F401  (imports LangGraph and the agents)
+            get_embedder().encode(["warm up"])
+            logger.info("Warm-up done")
+        except Exception:  # noqa: BLE001
+            logger.exception("Warm-up failed; the first question will load the model instead")
+
+    threading.Thread(target=run, name="warm-up", daemon=True).start()
+
+
 @app.get("/health")
 def health() -> dict:
+    _warm_up()
     try:
         provider, model = llm_config.provider(), llm_config.model_name()
     except llm_config.LLMConfigError:
@@ -340,15 +386,23 @@ def research_stream(req: ResearchRequest, request: Request, stream_fn=Depends(_s
         raise
 
     def events():
+        t0 = time.time()
+        sent_early = False
         try:
             for node, state in stream_fn(query=query, session_id=session_id, decay_config=decay):
                 if node == "__done__":
-                    yield f"event: result\ndata: {json.dumps(result_json(state), default=str)}\n\n"
-                else:
-                    step = (state.get("trace") or [{}])[-1]
-                    payload = {"node": node, "ms": step.get("ms"), "next": next_step(node, state),
-                               "verdict": state.get("critic_verdict") if node == "critic" else None}
-                    yield f"event: step\ndata: {json.dumps(payload)}\n\n"
+                    # The answer went out after the synthesizer; only the checks are new.
+                    yield _sse("checks", checks_json(state)) if sent_early else _sse("result", result_json(state))
+                    continue
+                step = (state.get("trace") or [{}])[-1]
+                payload = {"node": node, "ms": step.get("ms"), "next": next_step(node, state),
+                           "verdict": state.get("critic_verdict") if node == "critic" else None}
+                yield _sse("step", payload)
+                if node == "synthesizer" and verify.enabled():
+                    early = {**result_json(state), "checks_pending": True,
+                             "latency_ms": round((time.time() - t0) * 1000, 1)}
+                    yield _sse("result", early)
+                    sent_early = True
         except Exception:
             logger.exception("Pipeline error")
             yield "event: error\ndata: {\"detail\": \"The pipeline failed.\"}\n\n"

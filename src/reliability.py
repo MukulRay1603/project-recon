@@ -42,9 +42,6 @@ THRESHOLD_CURRENT_RELIABILITY = 0.60
 THRESHOLD_CURRENT_RECENCY = 0.70
 THRESHOLD_DECLINING_LOW = 0.35
 
-# Concurrent OpenAlex citation lookups (keep under the 10 requests/second limit)
-CENTRALITY_WORKERS = 4
-
 # Signal weights
 W_CENTRALITY = 0.4
 W_RECENCY = 0.3
@@ -71,17 +68,25 @@ def _compute_centrality(citation_count: int, doi: str = "") -> float:
     return get_citation_centrality(doi=doi, citation_count=citation_count)
 
 
-def _centrality_and_retraction(citation_count: int, doi: str = "") -> tuple[float, bool]:
-    """Citation centrality as in _compute_centrality, plus whether OpenAlex
-    marks the work as retracted, from the same single DOI lookup."""
+def _centrality_batch(papers: list) -> list[tuple[float, bool]]:
+    """(centrality, is_retracted) for each paper, from one batched OpenAlex
+    lookup by DOI; a paper without a DOI or a match keeps its own count."""
     import math
 
-    from src.openalex_utils import get_openalex_by_doi
-    info = get_openalex_by_doi(doi) if doi else None
-    count = (info or {}).get("citation_count")
-    if count is None:
-        count = citation_count or 0
-    return min(1.0, math.log1p(count) / math.log1p(10000)), bool((info or {}).get("is_retracted"))
+    from src.openalex_utils import _bare_doi, get_openalex_by_dois
+    try:
+        info = get_openalex_by_dois([getattr(p, "doi", "") or "" for p in papers])
+    except Exception as e:
+        logger.warning(f"OpenAlex DOI batch failed: {e}")
+        info = {}
+    out = []
+    for p in papers:
+        hit = info.get(_bare_doi(getattr(p, "doi", "") or "")) or {}
+        count = hit.get("citation_count")
+        if count is None:
+            count = getattr(p, "citation_count", 0) or 0
+        out.append((min(1.0, math.log1p(count) / math.log1p(10000)), bool(hit.get("is_retracted"))))
+    return out
 
 
 def _compute_recency(year: Optional[int]) -> float:
@@ -223,20 +228,16 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
     if not papers:
         return {}
 
-    # Step 1: Centrality (OpenAlex DOI lookup if available, else S2 count)
-    # One OpenAlex lookup per paper with a DOI. Run them concurrently (the
-    # free tier allows 10 requests/second per IP); measured 7.5 s for the
-    # critic step with 19 papers when they ran one at a time.
-    from concurrent.futures import ThreadPoolExecutor
+    # Step 1: Centrality and retraction from one batched OpenAlex request
+    # (falls back to the source's citation count), run while the coherence
+    # LLM call below is in flight.
+    from src.tracing import Pool as ThreadPoolExecutor
 
-    def _one(p):
-        return _centrality_and_retraction(
-            citation_count=getattr(p, "citation_count", 0) or 0,
-            doi=getattr(p, "doi", "") or "",
-        )
-
-    with ThreadPoolExecutor(max_workers=CENTRALITY_WORKERS) as pool:
-        looked_up = list(pool.map(_one, papers))
+    pool = ThreadPoolExecutor(max_workers=2)
+    lookup = pool.submit(_centrality_batch, papers)
+    coherence_job = pool.submit(_compute_coherence_batch, papers, query) if use_llm else None
+    pool.shutdown(wait=False)
+    looked_up = lookup.result()
     centralities = [c for c, _ in looked_up]
     for p, (_, retracted) in zip(papers, looked_up):
         if retracted:
@@ -245,9 +246,9 @@ def score_papers(papers: list, query: str, use_llm: bool = True) -> dict[str, Re
     # Step 2: Recency
     recencies = [_compute_recency(getattr(p, "year", None)) for p in papers]
 
-    # Step 3: Coherence (batched LLM call)
-    if use_llm:
-        coherences = _compute_coherence_batch(papers, query)
+    # Step 3: Coherence (batched LLM call, started above)
+    if coherence_job is not None:
+        coherences = coherence_job.result()
     else:
         coherences = [_compute_recency(getattr(p, "year", None)) for p in papers]
 

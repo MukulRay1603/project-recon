@@ -82,6 +82,23 @@ def _cited_surname(who: str) -> str | None:
     return _fold(name[-1]).strip(".") if name else None
 
 
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
+_INVISIBLE.update({ord(c): " " for c in "\u00a0\u2007\u2009\u202f"})
+_INVISIBLE.update({ord(c): "-" for c in "\u2010\u2011"})
+
+
+_LENTICULAR_RE = re.compile(r"\u3010(\d{1,2})[^\u3011\n]{0,40}\u3011")
+
+
+def clean_text(text: str) -> str:
+    """Remove soft hyphens and zero-width characters and turn special spaces
+    and hyphens into plain ones. The model sometimes writes "Los\u00adhchilov
+    et\u202fal." which looks right on screen but matched no paper. gpt-oss
+    models also fall back to their own citation marks (\u30105\u3011), which
+    become [5] so they are checked like any numbered citation."""
+    return _LENTICULAR_RE.sub(r"[\1]", (text or "").translate(_INVISIBLE))
+
+
 def check_citations(text: str, papers: list, web_results: list | None = None,
                     paper_window: int = 8, web_window: int = 3) -> CitationReport:
     """Check every citation in `text` against the evidence shown to the LLM.

@@ -154,13 +154,20 @@ def test_log_tables_keep_only_newest_rows(monkeypatch, tmp_path):
 def test_retracted_paper_scores_zero_and_is_flagged(monkeypatch):
     from src import openalex_utils, reliability
     from src.state import Paper
-    monkeypatch.setattr(openalex_utils, "get_openalex_by_doi",
-                        lambda doi: {"citation_count": 500, "is_retracted": doi == "10.1/bad"})
+    asked = []
+
+    def fake_get(url, params):
+        asked.append(params["filter"])
+        return {"results": [{"doi": "https://doi.org/10.1/GOOD", "cited_by_count": 500, "is_retracted": False},
+                            {"doi": "https://doi.org/10.1/bad", "cited_by_count": 500, "is_retracted": True}]}
+    monkeypatch.setattr(openalex_utils, "_safe_get", fake_get)
     good = Paper(title="G", abstract="a", year=2023, citation_count=5, paper_id="g", doi="10.1/good")
     bad = Paper(title="B", abstract="a", year=2023, citation_count=5, paper_id="b", doi="10.1/bad")
     scores = reliability.score_papers([good, bad], "q", use_llm=False)
     assert scores["b"].dominant_signal == "RETRACTED" and scores["b"].score == 0.0 and bad.is_retracted
     assert scores["g"].dominant_signal != "RETRACTED" and not good.is_retracted
+    assert asked == ["doi:10.1/good|10.1/bad"]  # one request for both papers
+    assert scores["g"].centrality > 0.6  # OpenAlex count (500), not the paper's own (5)
 
 
 def test_openalex_parse_reads_retraction_flag():

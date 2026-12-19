@@ -129,7 +129,7 @@
       else set(`Ready: ${h.model || h.provider}`, "ok");
     } catch {
       if (attempt < 9) {
-        set("Waking up the server. This can take up to a minute.", "");
+        set("Waking up the free server (up to a minute). The saved example works now.", "");
         setTimeout(() => health(attempt + 1), 10000);
       } else {
         set("Server not reachable. Try reloading the page later.", "bad");
@@ -167,6 +167,38 @@
       ...(res.counter_evidence || []).map((p, i) => ({ ...p, kind: "counter", idx: i, rank: i })),
     ];
 
+    renderVerdict(res);
+    countUp($("verdict"));
+    $("answer").innerHTML = markdown(res.answer || "No answer was generated.");
+    [...$("answer").children].forEach((el, k) => el.style.setProperty("--i", Math.min(k, 14)));
+    $("n-papers").textContent = (res.papers || []).length;
+    $("n-counter").textContent = (res.counter_evidence || []).length;
+    $("n-web").textContent = (res.web || []).length;
+    $("n-claims").textContent = (res.claims || []).length;
+    $("n-checks").textContent = res.checks_pending ? "…" : (res.support || []).length;
+    $("result").classList.remove("hidden");  // shown first so the timeline can measure its width
+    renderTimeline();
+    selectTab("papers");
+    renderTrace(res);
+  }
+
+  // The paper-text checks arrive after the answer; fill them in where they show.
+  function applyChecks(c) {
+    if (!RESULT) return;
+    Object.assign(RESULT, { support: c.support || [], support_summary: c.support_summary || {},
+      trace: c.trace || RESULT.trace, latency_ms: c.latency_ms || RESULT.latency_ms, checks_pending: false });
+    const stance = c.stance || {};
+    (RESULT.papers || []).forEach((p, i) => { p.stance = stance[String(i)] || null; });
+    SOURCES.forEach((s) => { if (s.kind === "paper") s.stance = stance[String(s.idx)] || null; });
+    renderVerdict(RESULT);
+    $("n-checks").textContent = RESULT.support.length;
+    renderTrace(RESULT);
+    if (TAB === "checks") renderList();
+    if ($("reader").open) drawReader();  // the open paper may now have checks and stance
+  }
+
+  function renderVerdict(res) {
+    const cc = res.citation_check || {};
     const [tone, text] = VERDICT[res.verdict] || ["tone-info", ""];
     const papers = res.papers || [];
     const counter = res.counter_evidence || [];
@@ -175,6 +207,7 @@
       `<li><b>${papers.length}</b> papers</li>`,
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",
+      ...(res.checks_pending ? ['<li class="pending">Checking cited claims against the paper text…</li>'] : []),
       ...(ss.checked ? [`<li><b>${ss.supported} of ${ss.checked}</b> cited claims backed by the paper text</li>`] : []),
       ...(ss.not_supported ? [`<li class="warn"><b>${ss.not_supported}</b> not backed, see Checks</li>`] : []),
       `<li><b>${esc(res.retries)}</b> extra searches</li>`,
@@ -187,19 +220,9 @@
       `<span class="badge ${tone}">${esc(res.verdict || "UNKNOWN")}</span>` +
       `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
       `<ul class="facts">${facts.join("")}</ul>`;
+  }
 
-    countUp($("verdict"));
-    $("answer").innerHTML = markdown(res.answer || "No answer was generated.");
-    [...$("answer").children].forEach((el, k) => el.style.setProperty("--i", Math.min(k, 14)));
-    $("n-papers").textContent = papers.length;
-    $("n-counter").textContent = counter.length;
-    $("n-web").textContent = (res.web || []).length;
-    $("n-claims").textContent = (res.claims || []).length;
-    $("n-checks").textContent = (res.support || []).length;
-    $("result").classList.remove("hidden");  // shown first so the timeline can measure its width
-    renderTimeline();
-    selectTab("papers");
-
+  function renderTrace(res) {
     const trace = res.trace || [];
     $("trace").innerHTML = '<tr><th>Step</th><th class="n">Time</th><th class="n">LLM calls</th><th class="n">Tokens in / out</th></tr>' +
       trace.map((t) => `<tr><td>${esc(LABEL[t.node] || t.node)}</td><td class="n">${(t.ms / 1000).toFixed(1)} s</td>` +
@@ -599,6 +622,8 @@
           hideTimer = setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
           if (payload.session_id) store.set("recon-session", payload.session_id, "sessionStorage");
           render(payload);
+        } else if (ev === "checks") {
+          applyChecks(payload);
         } else if (ev === "error") {
           throw new Error(payload.detail || "The pipeline failed.");
         }
@@ -620,8 +645,33 @@
   q.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("ask").requestSubmit();
   });
+  // A saved real run, bundled with the page, so a first visit shows a full
+  // result at once even while a sleeping free server is still waking up.
+  $("demo").addEventListener("click", async () => {
+    const btn = $("demo");
+    btn.disabled = true;
+    try {
+      const r = await fetch("static/example.json", { cache: "force-cache" });
+      if (!r.ok) throw new Error(String(r.status));
+      const ex = await r.json();
+      $("error").classList.add("hidden");
+      $("progress").classList.add("hidden");
+      ASKED = ex.question || "";
+      render(ex.result);
+      const note = $("example-note");
+      note.textContent = `Saved run of "${ex.question}" from ${ex.date}, shown as it was returned. ` +
+        "Ask your own question above for a live run.";
+      note.classList.remove("hidden");
+      $("result").scrollIntoView({ behavior: REDUCED.matches ? "auto" : "smooth", block: "start" });
+    } catch {
+      $("error").textContent = "The saved example could not be loaded.";
+      $("error").classList.remove("hidden");
+    } finally { btn.disabled = false; }
+  });
+
   $("ask").addEventListener("submit", async (e) => {
     e.preventDefault();
+    $("example-note").classList.add("hidden");
     const question = q.value.trim();
     if (!question || go.disabled) return;
     ASKED = question;

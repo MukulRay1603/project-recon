@@ -95,8 +95,8 @@ def test_fulltext_off_switch(monkeypatch):
     assert verify.fulltext("https://arxiv.org/pdf/1") is None
 
 
-def _fake_best(items):
-    return [(ps[0] if ps else "", 0.8) for _, ps in items]
+def _fake_best(items, k=1):
+    return [(ps[0] if ps else "", 0.8, ps[1:k]) for _, ps in items]
 
 
 def test_support_check_uses_full_text_when_available_and_reads_llm_verdicts(monkeypatch):

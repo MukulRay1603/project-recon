@@ -18,6 +18,17 @@ import os
 
 LLM_TIMEOUT_S = float(os.environ.get("RECON_LLM_TIMEOUT_S", "30"))
 LLM_MAX_RETRIES = int(os.environ.get("RECON_LLM_MAX_RETRIES", "2"))
+# gpt-oss models think before they answer. "low" cut a planner call on Groq
+# from 292 to 89 output tokens and from 0.4-1.5 s to 0.3 s (measured
+# 2026-12-19). The synthesizer asks for "medium", since the answer is the product.
+REASONING_EFFORT = os.environ.get("RECON_REASONING_EFFORT", "low").strip().lower()
+
+
+def _effort(model: str, effort: str | None) -> str | None:
+    effort = (effort or REASONING_EFFORT or "").lower()
+    if "gpt-oss" not in model.lower() or effort not in ("low", "medium", "high"):
+        return None
+    return effort
 
 SUPPORTED_PROVIDERS = ("groq", "ollama", "openai")
 
@@ -83,15 +94,17 @@ def _callbacks() -> list:
     return [USAGE_CALLBACK]
 
 
-def get_chat_model(temperature: float = 0.1):
-    """Return a LangChain chat model for the configured provider."""
+def get_chat_model(temperature: float = 0.1, effort: str | None = None):
+    """Return a LangChain chat model for the configured provider.
+    `effort` sets the reasoning effort of gpt-oss models (low, medium, high)."""
     name = provider()
     model = model_name()
     if name == "groq":
         from langchain_groq import ChatGroq
 
         return ChatGroq(model=model, temperature=temperature, callbacks=_callbacks(),
-                        timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
+                        timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES,
+                        reasoning_effort=_effort(model, effort))
     if name == "ollama":
         try:
             from langchain_ollama import ChatOllama

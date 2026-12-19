@@ -112,7 +112,7 @@ def test_no_retry_on_client_error():
 
 
 def _fake_sources(monkeypatch, delay=0.0):
-    def fake_s2(query, limit, decay_config):
+    def fake_s2(query, limit, decay_config, **kw):
         time.sleep(delay)
         # Overlapping ids across questions to exercise dedup
         return [Paper(title=f"{query}-{k}", abstract="a", year=2023, citation_count=1,
@@ -181,7 +181,7 @@ def test_retriever_dedups_same_doi_across_sources(monkeypatch):
     monkeypatch.setattr(ru, "get_embedder", lambda: _FakeEmbedder())
     s2_paper = Paper(title="S2 copy", abstract="a", year=2023, citation_count=1, paper_id="s2-x",
                      doi="10.9/SAME", hybrid_score=0.9)
-    monkeypatch.setattr(retriever, "search_semantic_scholar", lambda q, limit, decay_config: [s2_paper])
+    monkeypatch.setattr(retriever, "search_semantic_scholar", lambda q, limit, decay_config, **kw: [s2_paper])
     monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results, sort=None: [
         {"title": "OA copy", "abstract": "a", "year": 2023, "citation_count": 1,
          "paper_id": "openalex:10.9/same", "doi": "10.9/same"}])

@@ -1,0 +1,46 @@
+# Publishes the web page (web/) to GitHub Pages. A static page loads at once,
+# while the free API server may need up to a minute to wake; the page shows a
+# saved example run meanwhile. Set the repository variable RECON_API_URL to the
+# API's address (for example https://recon.onrender.com) to enable this.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: ${{ vars.RECON_API_URL != '' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site
+        env:
+          API_URL: ${{ vars.RECON_API_URL }}
+        run: |
+          case "$API_URL" in https://*) ;; *) echo "RECON_API_URL must start with https://"; exit 1;; esac
+          mkdir -p _site/static
+          cp web/index.html _site/
+          cp -r web/app.js web/style.css web/fonts web/example.json _site/static/
+          printf 'window.RECON_API = %s;\n' "$(printf '%s' "$API_URL" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()))')" > _site/static/config.js
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

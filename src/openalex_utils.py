@@ -19,6 +19,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 OPENALEX_BASE = "https://api.openalex.org"
+WORK_TYPES = "type:article|preprint|conference-paper|review"
 TIMEOUT = 8  # seconds — fail fast, OpenAlex is usually quick
 MAX_RESULTS_PER_QUERY = 5
 
@@ -138,7 +139,9 @@ def search_openalex(query: str, max_results: int = MAX_RESULTS_PER_QUERY,
     """
     params = {
         "search": query,
-        "filter": "type:article",
+        # Conference papers and preprints matter most in ML: "type:article"
+        # alone dropped NeurIPS, ICML, ICLR and ACL papers.
+        "filter": WORK_TYPES,
         "per-page": max_results,
         "select": "id,title,publication_year,doi,cited_by_count,abstract_inverted_index,authorships,primary_location,best_oa_location,is_retracted",
     }
@@ -181,6 +184,38 @@ def get_openalex_by_doi(doi: str) -> Optional[dict]:
     if not results:
         return None
     return _parse_work(results[0])
+
+
+DOI_BATCH = 50  # OpenAlex allows up to 100 OR values in one filter
+
+
+def _bare_doi(doi: str) -> str:
+    d = (doi or "").strip().lower()
+    for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
+        if d.startswith(prefix):
+            d = d[len(prefix):]
+    return d
+
+
+def get_openalex_by_dois(dois: list[str]) -> dict[str, dict]:
+    """Citation count and retraction flag for many DOIs, in one request per
+    50 DOIs instead of one request each. Keys are bare lower-case DOIs; DOIs
+    OpenAlex does not know (or a failed request) are simply missing."""
+    wanted = list(dict.fromkeys(d for d in (_bare_doi(x) for x in dois) if d and "|" not in d and "," not in d))
+    found: dict[str, dict] = {}
+    for i in range(0, len(wanted), DOI_BATCH):
+        chunk = wanted[i:i + DOI_BATCH]
+        data = _safe_get(f"{OPENALEX_BASE}/works", {
+            "filter": "doi:" + "|".join(chunk),
+            "select": "doi,cited_by_count,is_retracted",
+            "per-page": len(chunk),
+        })
+        for w in (data or {}).get("results") or []:
+            key = _bare_doi(w.get("doi") or "")
+            if key:
+                found[key] = {"citation_count": w.get("cited_by_count"),
+                              "is_retracted": bool(w.get("is_retracted"))}
+    return found
 
 
 def get_citation_centrality(doi: str, citation_count: Optional[int] = None) -> float:

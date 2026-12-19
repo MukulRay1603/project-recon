@@ -88,8 +88,9 @@ def retry_retriever_node(state: ResearchState) -> ResearchState:
         return state
 
     # Swap sub_questions for rewritten ones, run retriever
-    retry_state = {**state, "sub_questions": rewritten}
+    retry_state = {**state, "sub_questions": rewritten, "_retry": True}
     result = retriever_node(retry_state)
+    result.pop("_retry", None)  # internal flag, not part of the graph state
 
     # Merge new papers with existing (deduplicate by paper_id)
     existing_papers = state.get("retrieved_papers") or []
@@ -108,8 +109,10 @@ def retry_retriever_node(state: ResearchState) -> ResearchState:
         if doi:
             seen_dois.add(doi)
 
-    # Sort merged by hybrid score
-    merged.sort(key=lambda p: p.hybrid_score, reverse=True)
+    # Rank the merged set against the question again and keep the best.
+    from src import relevance
+
+    merged = relevance.rank(merged, state.get("original_query") or "", state.get("decay_config", "linear"))
 
     # Merge web results too
     existing_web = state.get("web_results") or []

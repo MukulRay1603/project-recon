@@ -243,6 +243,9 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
 .sheet-sm.s-RETRACTED::after { content: "RETRACTED"; position: absolute; inset: 0; display: grid; place-items: center;
   font: 800 2.4em/1 var(--sans); letter-spacing: .16em; color: rgba(180, 35, 24, .3); transform: rotate(-28deg); pointer-events: none; }
 .facts li.warn, .facts li.warn b { color: var(--super); }
+.facts li.pending { color: var(--slate); animation: pend 1.4s ease-in-out infinite; }
+@keyframes pend { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .facts li.pending { animation: none; } }
 
 /* ---------- reader ---------- */
 .reader { width: min(600px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border: 0;
@@ -437,3 +440,8 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
   .tab { font-size: .74rem; padding-inline: 2px; }
   .tab .n { margin-left: 2px; padding: 1px 4px; min-width: 16px; }
 }
+
+/* Saved example run */
+.chip.demo { border-style: dashed; font-weight: 600; }
+.example-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: .9rem; line-height: 1.5;
+  color: var(--ink-2); background: var(--raised); border: 1px dashed var(--slate); }

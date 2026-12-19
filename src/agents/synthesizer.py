@@ -6,7 +6,7 @@ from src.llm_config import get_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.state import ResearchState, Paper, Claim, SessionUpdate, WebResult
-from src.citations import check_citations, citation_note
+from src.citations import check_citations, citation_note, clean_text
 from src.llm_parsing import ClaimItem, invoke_parsed, parse_array
 from src.memory import save_turn, log_verdict
 from src.prompt_safety import DATA_RULE, data
@@ -22,7 +22,7 @@ _llm = None
 def get_llm():
     global _llm
     if _llm is None:
-        _llm = get_chat_model(temperature=0.3)
+        _llm = get_chat_model(temperature=0.3, effort="medium")
     return _llm
 
 
@@ -53,8 +53,12 @@ If no contradiction was flagged, write one paragraph on open questions instead.
 ---
 
 Rules:
-- Every factual claim MUST have an inline citation: [Author et al., Year]
+- Every factual claim MUST have an inline citation in square brackets: [Author et al., Year]
+  or the paper's number, e.g. [3]. No other citation style: no (Author, Year), no 【】 marks.
 - Use ONLY the provided papers as sources. Do not invent citations.
+- Claim only what the cited paper's title or abstract says. Give a number, rate or
+  comparison only if it appears in that abstract; otherwise describe the finding
+  without it. Do not cite a paper for a general statement it does not make.
 - Be precise and technical. This is for ML researchers.
 - Bold key technical terms using **term** markdown syntax.
 - Keep each section tight — no filler sentences.
@@ -227,7 +231,7 @@ Synthesize a research position on this query using the evidence above."""
             SystemMessage(content=SYNTHESIZER_SYSTEM),
             HumanMessage(content=user_prompt),
         ])
-        raw = response.content.strip()
+        raw = clean_text(response.content).strip()
     except Exception as e:
         # Log the details; never put raw exception text into the user's answer.
         logger.error(f"Synthesizer LLM call failed: {e}")

@@ -48,3 +48,23 @@ def test_grounded_citations_link_to_their_source():
     text = "A [Vaswani et al., 2017]. B [Muller, 2023]. C [2], [1, 2] and [W1]. D [Smith, 2020]."
     links = check_citations(text, PAPERS, web).links
     assert links == {"Vaswani et al., 2017": "P1", "Muller, 2023": "P2", "2": "P2", "1": "P1", "W1": "W1"}
+
+
+def test_invisible_characters_do_not_break_author_citations():
+    from src.citations import check_citations, clean_text
+    from src.state import Paper
+    papers = [Paper(title="nGPT", abstract="a", year=2025, citation_count=1, paper_id="n",
+                    authors=["Ilya Loshchilov", "Cheng-Ping Hsieh"])]
+    text = clean_text("Unit norm helps [Los\u00adhchilov et\u202fal., 2025].")
+    assert "\u00ad" not in text and "\u202f" not in text
+    assert check_citations(text, papers).grounded == 1
+
+
+def test_gpt_oss_citation_marks_become_numbered_citations():
+    from src.citations import check_citations, clean_text
+    from src.state import Paper
+    papers = [Paper(title=f"T{i}", abstract="a", year=2024, citation_count=1, paper_id=f"p{i}") for i in range(3)]
+    text = clean_text("Outputs match exactly \u30102\u3011 and \u30103\u2020L10-L12\u3011.")
+    assert text == "Outputs match exactly [2] and [3]."
+    r = check_citations(text, papers)
+    assert r.total == 2 and r.grounded == 2

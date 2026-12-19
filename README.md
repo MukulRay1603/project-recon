@@ -21,7 +21,7 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 | Step | What it does |
 |---|---|
 | Planner | Splits the question into 2 or 3 sub-questions: foundational work, recent work, open problems. |
-| Retriever | For each sub-question, in parallel: two OpenAlex searches (most relevant and most cited), Semantic Scholar (one shared rate limiter), and a DuckDuckGo web search. Papers are de-duplicated by DOI and ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
+| Retriever | All searches run at once: OpenAlex (journal articles, conference papers, preprints and reviews) for the question itself and for each sub-question, Semantic Scholar (one shared rate limiter) and a DuckDuckGo web search. Papers are de-duplicated by DOI, then embedded in one batch and compared with the user's question. Papers below a similarity of 0.30 are dropped and the best 12 are kept, ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
 | Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
 | Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
 | Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
@@ -33,7 +33,7 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 reliability = 0.4 x citation_centrality + 0.3 x recency + 0.3 x content_coherence
 ```
 
-- `citation_centrality = min(1, log(1 + citations) / log(1 + 10000))`, with citation counts from OpenAlex.
+- `citation_centrality = min(1, log(1 + citations) / log(1 + 10000))`, with citation counts from OpenAlex (one request for up to 50 papers).
 - `recency = max(0, 1 - age_in_years / 20)`.
 - `content_coherence` is one batched LLM call that rates whether each abstract still matches current understanding (0 to 1).
 
@@ -43,10 +43,31 @@ Papers that OpenAlex marks as retracted get the label RETRACTED and a score of 0
 
 **Verifier** (`src/verify.py`). The citation check above only confirms that a cited paper was retrieved. The verifier checks what the paper says:
 
-- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB and 30 pages, public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the closest passage, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against it. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
+- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB and 30 pages, public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the two closest passages, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against them, the paper's title and its abstract. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
 - **Citation stance:** for each cited paper, up to 100 sentences in which later papers cite it come from Semantic Scholar. Phrases such as "failed to replicate" or "consistent with" pick candidates, and an LLM call confirms which are supporting or contrasting. Without an LLM the phrase match is shown and labelled as such.
 
 Measured on one paper (Hoffmann et al., 2022, 48,346 characters of text, cold cache, no LLM key): 8.7 to 11.6 s to download and read the PDF, 2.3 s for the passage search including loading the model, 0.7 s for the citation contexts (`scripts/live_checks/check_verify_live.py`).
+
+### Speed
+
+Measured on 19 December 2026 on one Windows PC with other jobs using the CPU, with no cached API answers, Groq's openai/gpt-oss-120b and all three API keys set. "Answer shown" is when the page receives the answer; the support and stance checks follow. The "before" answer time is the sum of the step times up to the writer. The "after" runs span the fixes listed below, made the same day, so they are not all from identical code.
+
+| Question | Before (1 run) | After: answer shown | After: checks done |
+|---|---|---|---|
+| Is batch normalization still needed in modern transformers? | 76.2 s answer, 95.1 s in all | 18.7 to 26.2 s (4 runs) | 26.9 to 33.3 s |
+| Is speculative decoding lossless in practice? | not measured | 18.3 to 19.6 s (3 runs) | 18.3 to 30.9 s |
+| Are LSTMs still competitive with transformers for time series? | not measured | 19.7 s (1 run) | 31.3 s |
+| Does dropout still help when training large language models? | not measured | 19.3 s (1 run) | 23.5 s |
+
+What changed:
+
+- **Off-topic papers removed.** Keyword searches returned many papers that shared only a word with the question (for "batch normalization", papers on batch air flotation and graduate batches). They lowered the mean reliability, the critic returned STALE and searched again, and the writer was shown them. The run before the change kept 49 papers; the relevance floor and cap keep 12. The question is also searched directly, and the keyword builder drops function words: "Is batch normalization still needed in modern transformers?" used to become "is batch normalization still needed modern", losing "transformers".
+- **Less model thinking.** gpt-oss models reason before answering. `RECON_REASONING_EFFORT=low` (the default) cut a planner call from 292 to 89 output tokens; the writer uses `medium`.
+- **Fewer round trips.** All searches start at once; citation counts for every paper come from one OpenAlex request instead of one per paper; the contradiction checks run at once, and at the same time as the reliability rating.
+- **Answer first.** The page shows the answer as soon as it is written and fills in the checks when they finish.
+- **Warm start.** The first `/health` call (the host's health check or the page opening) loads the embedding model in the background (4.4 s measured).
+
+Quality on the same questions after the change: all citations in the 3 runs after the last fix matched a retrieved paper (17 of 17, 17 of 17, 9 of 9). The share of cited sentences that the support check found backed by the paper text varied between 1 of 5 and 7 of 9; the check flags sentences that claim more than the cited paper says. The 130-question staleness benchmark below was not re-run after this change, and the retrieval it measured has changed, so its numbers describe the earlier pipeline.
 
 **Safeguards around the LLM:**
 
@@ -57,7 +78,8 @@ Measured on one paper (Hoffmann et al., 2022, 48,346 characters of text, cold ca
 
 ## The web page
 
-- **Progress:** five stages (plan, search, counter-evidence, critique, write) fill in as the pipeline streams them.
+- **Saved example:** "See a saved example run" shows a real result recorded on 19 December 2026 (`web/example.json`) at once, without the server. Useful while a sleeping free server wakes up.
+- **Progress:** six stages (plan, search, counter-evidence, critique, write, verify) fill in as the pipeline streams them. The answer appears when it is written; "Checking cited claims against the paper text" shows until the checks arrive.
 - **Verdict:** the critic's verdict, how many citations match a retrieved paper, extra searches and run time.
 - **Evidence by year:** every paper and counter-evidence paper on one timeline, coloured by its reliability label and sized by citations, so old or contested evidence is visible at a glance.
 - **Answer:** citations are buttons that open the cited paper; citations that match no retrieved paper are marked in red. Copy the answer or download it as Markdown with a reference list.
@@ -180,6 +202,7 @@ Measured December 2026, one run each (results in `eval/superseded/results/`). Th
 |---|---|---|---|---|
 | Without LLM rating (`--no-llm`) | 11 of 11 | 10 of 11 | 1 of 3 | 0 of 3 |
 | With LLM rating (openai/gpt-oss-120b on Groq) | 11 of 11 | 4 of 11 | 2 of 3 | 3 of 3 |
+| With LLM rating, low reasoning effort and batched citation lookup | 11 of 11 | 5 of 11 | 2 of 3 | 3 of 3 |
 
 Without the LLM rating the score mostly prefers newer papers: the FOUNDATIONAL label needs a coherence rating of at least 0.65, and the recency value used in its place stays below that for papers older than 7 years, so Adam, batch normalization and ResNet were all flagged. With the LLM rating the controls are kept, and every replacement still outscores the paper it replaced, but 7 of the 11 replaced papers are labelled FOUNDATIONAL rather than flagged. The label reads "highly cited and still coherent", which is defensible for papers such as word2vec or the original Transformer translation work; the ranking, not the label, is what separates them. The one wrong control is Adam against AMSGrad, where AMSGrad scored 0.78 against 0.73. Fourteen pairs is a small set, so these are indications, not rates.
 
@@ -249,6 +272,8 @@ Free options checked in December 2026:
 | [Render](https://render.com/docs/free) (recommended) | 750 instance hours a month, sleeps after 15 minutes idle, wakes in about a minute | `render.yaml` in this repo: New > Blueprint, then paste `GROQ_API_KEY` when asked. Render may ask for a card to verify the account. |
 | [Koyeb](https://www.koyeb.com/docs/reference/instances) | One free service with 512 MB RAM and 0.1 vCPU | Deploy the Dockerfile from GitHub; set `GROQ_API_KEY` as a secret and `RECON_TRUST_PROXY=1`. |
 | Hugging Face Spaces | Creating a Gradio or Docker Space on CPU now requires a paid plan ([docs](https://huggingface.co/docs/hub/en/spaces-overview)) | The old v1 Space is no longer the recommended home. |
+
+**Fast first visit.** A free server sleeps when idle, and the page it serves waits for it to wake. `.github/workflows/pages.yml` publishes the page to GitHub Pages instead, which loads at once: set the repository variable `RECON_API_URL` to the server's address (for example `https://recon.onrender.com`), turn on Pages with "GitHub Actions" as the source, and keep `RECON_CORS_ORIGINS` (set in `render.yaml`) pointing at the Pages address. Opening the page calls `/health`, which wakes the server, and the saved example can be read meanwhile. The workflow is skipped while `RECON_API_URL` is unset.
 
 Free hosts allow about 512 MB, which is why the ONNX backend is the default. They have ephemeral disks, so session memory (`data/sessions.db`) is lost on each restart or sleep. Each run uses the Groq free tier of whoever deploys it; the API limits each client to 5 accepted requests a minute.
 

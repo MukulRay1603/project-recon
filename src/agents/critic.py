@@ -89,24 +89,38 @@ Does paper B explicitly contradict or supersede paper A?"""
     return False, ""
 
 
+PAIR_WORKERS = 6  # pair checks are independent LLM calls; run them at once
+
+
+def _check_pairs(pairs: list[tuple[Paper, Paper]]) -> list[tuple[str, str, str]]:
+    """Run _check_contradiction on each (older, newer) pair concurrently;
+    results keep the pair order."""
+    if not pairs:
+        return []
+    from src.tracing import Pool as ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(PAIR_WORKERS, len(pairs))) as pool:
+        verdicts = list(pool.map(lambda ab: _check_contradiction(*ab), pairs))
+    found = []
+    for (a, b), (contradicts, reason) in zip(pairs, verdicts):
+        if contradicts:
+            found.append((a.title, b.title, reason))
+            logger.info(f"Contradiction: '{a.title[:40]}' vs '{b.title[:40]}'")
+    return found
+
+
 def _detect_contradictions(papers: list[Paper]) -> list[tuple[str, str, str]]:
     """Check top 4 papers for contradictions. Only checks pairs with 2+ year gap."""
-    contradictions = []
+    pairs = []
     top_papers = papers[:4]
-
     for i, pa in enumerate(top_papers):
         for pb in top_papers[i+1:]:
             if abs((pa.year or 0) - (pb.year or 0)) < 2:
                 continue
             older = pa if (pa.year or 0) < (pb.year or 0) else pb
             newer = pa if (pa.year or 0) > (pb.year or 0) else pb
-
-            contradicts, reason = _check_contradiction(older, newer)
-            if contradicts:
-                contradictions.append((older.title, newer.title, reason))
-                logger.info(f"Contradiction: '{older.title[:40]}' vs '{newer.title[:40]}'")
-
-    return contradictions
+            pairs.append((older, newer))
+    return _check_pairs(pairs)
 
 
 # STALE fires when the mean edge-reliability score of the retrieved papers is
@@ -139,20 +153,15 @@ def _detect_counter_contradictions(
     gap requirement: a critique can appear the same year as the paper it
     critiques. We only require the opposing paper not to be *older*, since
     the question asked of the LLM is "does B refute or supersede A?"."""
-    contradictions = []
+    pairs = []
     for supporting in papers[:COUNTER_TOP_SUPPORTING]:
         for opp in opposing[:COUNTER_TOP_OPPOSING]:
             if (opp.year or 0) < (supporting.year or 0):
                 continue
             if opp.paper_id and opp.paper_id == supporting.paper_id:
                 continue
-            contradicts, reason = _check_contradiction(supporting, opp)
-            if contradicts:
-                contradictions.append((supporting.title, opp.title, reason))
-                logger.info(
-                    f"Counter-evidence contradiction: '{supporting.title[:40]}' vs '{opp.title[:40]}'"
-                )
-    return contradictions
+            pairs.append((supporting, opp))
+    return _check_pairs(pairs)
 
 
 def _rewrite_questions(sub_questions: list[str], strategy: str) -> list[str]:

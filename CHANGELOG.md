@@ -18,6 +18,10 @@
 - Redesigned page: stage progress, evidence-by-year timeline, clickable citations, label filters and sorting, and a paper reader with abstract, reliability reason, the sentences that cite the paper and links out. The API now returns abstracts, authors, paper links, web results and a map from each grounded citation to its source.
 - Whole-server daily question limit (`RECON_DAILY_LIMIT`, default 100) and a limit on runs at once (`RECON_MAX_CONCURRENT`, default 2); the page explains both and keeps checking while a sleeping free server wakes up.
 - Version 1 and the earlier work branches are archived in a private repository.
+- Speed and relevance: papers are ranked against the user's question in one embedding batch, with a similarity floor (`RECON_RELEVANCE_FLOOR`, 0.30) and a cap (`RECON_MAX_PAPERS`, 12); OpenAlex no longer adds a most-cited list (it returned famous papers on any topic) and searches conference papers and preprints too; the question itself is searched; keyword queries drop function words. All searches run at once, citation counts come from one batched OpenAlex request, contradiction checks run concurrently, gpt-oss reasoning effort defaults to low (`RECON_REASONING_EFFORT`), the stream sends the answer before the checks, and `/health` warms the embedding model. Measured on one question: answer at 76.2 s before, 18.7 to 26.2 s after (README, Speed).
+- Support check sees the paper's title, abstract and two closest passages instead of one passage; the writer is told to state numbers only when the abstract gives them; invisible characters and gpt-oss citation marks no longer break citation matching.
+- LLM calls made in worker threads are counted in the per-step trace again.
+- Saved example run bundled with the page, and a GitHub Pages workflow so the page loads at once while the free server wakes.
 
 ### December 2026 audit (see docs/AUDIT_2026-12.md)
 - Ported the November branch work: counter-evidence retrieval, shared Semantic Scholar rate limiter with retries, parallel retrieval, LLM timeouts, streaming UI, unit tests, CI.

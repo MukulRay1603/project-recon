@@ -45,7 +45,7 @@ def test_build_counter_queries_falls_back_to_original_query():
 def test_node_excludes_supporting_papers_and_dedupes(monkeypatch):
     calls = []
 
-    def fake_search(q, limit, decay_config):
+    def fake_search(q, limit, decay_config, **kw):
         calls.append(q)
         return [_paper("support-1"), _paper("opp-1", 2022), _paper("opp-2", 2023, score=0.9)]
 
@@ -121,7 +121,7 @@ def test_counter_evidence_uses_openalex_when_s2_returns_nothing(monkeypatch):
     from src import retriever_utils
     from src.agents import counter_evidence
 
-    monkeypatch.setattr("src.retriever_utils.search_semantic_scholar", lambda q, limit, decay_config: [])
+    monkeypatch.setattr("src.retriever_utils.search_semantic_scholar", lambda q, limit, decay_config, **kw: [])
     monkeypatch.setattr("src.openalex_utils.search_openalex", lambda q, max_results=5, sort=None: [
         {"title": "A critique", "abstract": "limitations", "year": 2024, "citation_count": 3,
          "paper_id": "openalex:10.1/crit", "doi": "10.1/crit"},

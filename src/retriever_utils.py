@@ -220,10 +220,13 @@ def search_semantic_scholar(
     limit: int = 5,
     decay_config: str = "linear",
     use_cache: bool = True,
+    embed: bool = True,
 ) -> list[Paper]:
     """
     Search Semantic Scholar via direct HTTP request (avoids pagination bug).
     Returns a list of Paper objects sorted by hybrid_score descending.
+    With embed=False the papers are returned unscored, for callers that rank
+    all candidates together (src/relevance.py).
     """
     # v3: abstracts, PDF links and venues; the decay choice changes hybrid_score.
     cache_key = _cache_key(f"s2v3_{query}_{limit}_{decay_config}")
@@ -260,12 +263,14 @@ def search_semantic_scholar(
     if not raw_papers:
         return []
 
-    from src.embeddings import cosine_to_query
-
-    embedder = get_embedder()
     texts = [r.get("abstract") or r.get("title") or "No abstract available" for r in raw_papers]
-    vecs = embedder.encode([query] + texts)  # one batch instead of one call per paper
-    sims = cosine_to_query(vecs[0], vecs[1:])
+    if embed:
+        from src.embeddings import cosine_to_query
+
+        vecs = get_embedder().encode([query] + texts)  # one batch instead of one call per paper
+        sims = cosine_to_query(vecs[0], vecs[1:])
+    else:
+        sims = [0.0] * len(raw_papers)
 
     papers = []
     for r, abstract, sim in zip(raw_papers, texts, sims):
@@ -310,7 +315,8 @@ def search_semantic_scholar(
     return papers
 
 
-def openalex_to_papers(query: str, results: list[dict], decay_config: str = "linear") -> list[Paper]:
+def openalex_to_papers(query: str, results: list[dict], decay_config: str = "linear",
+                       embed: bool = True) -> list[Paper]:
     """Turn OpenAlex search results into ranked Paper objects.
 
     Uses the same hybrid score as Semantic Scholar results, including real
@@ -320,12 +326,14 @@ def openalex_to_papers(query: str, results: list[dict], decay_config: str = "lin
     rows = [r for r in results or [] if r.get("title") and r.get("year")]
     if not rows:
         return []
-    from src.embeddings import cosine_to_query
+    if embed:
+        from src.embeddings import cosine_to_query
 
-    embedder = get_embedder()
-    texts = [r.get("abstract") or r["title"] for r in rows]
-    vecs = embedder.encode([query] + texts)
-    sims = cosine_to_query(vecs[0], vecs[1:])
+        texts = [r.get("abstract") or r["title"] for r in rows]
+        vecs = get_embedder().encode([query] + texts)
+        sims = cosine_to_query(vecs[0], vecs[1:])
+    else:
+        sims = [0.0] * len(rows)
     papers = []
     for r, sim in zip(rows, sims):
         papers.append(Paper(

@@ -21,3 +21,7 @@ services:
         value: "100"
       - key: RECON_MAX_CONCURRENT
         value: "2"
+      # The page is also served from GitHub Pages (instant, no cold start);
+      # this lets that page call the API.
+      - key: RECON_CORS_ORIGINS
+        value: "https://mukulray1603.github.io"

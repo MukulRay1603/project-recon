@@ -1,0 +1,259 @@
+{
+  "metrics": {
+    "replaced": {
+      "pairs": 11,
+      "pairwise": 1.0,
+      "flagged": 0.455,
+      "foundational": 0.545,
+      "false_flag": 0.0
+    },
+    "control": {
+      "pairs": 3,
+      "pairwise": 0.667,
+      "kept": 1.0
+    }
+  },
+  "rows": [
+    {
+      "id": "scaling-laws",
+      "kind": "replaced",
+      "old": {
+        "title": "Scaling Laws for Neural Language Models",
+        "year": 2020,
+        "score": 0.82,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Training Compute-Optimal Large Language Models",
+        "year": 2022,
+        "score": 0.8375,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "gan-vs-ldm",
+      "kind": "replaced",
+      "old": {
+        "title": "Generative Adversarial Networks",
+        "year": 2014,
+        "score": 0.67,
+        "label": "DECLINING"
+      },
+      "new": {
+        "title": "High-Resolution Image Synthesis with Latent Diffusion Models",
+        "year": 2022,
+        "score": 0.91,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "dcgan-vs-diffusion",
+      "kind": "replaced",
+      "old": {
+        "title": "Unsupervised Representation Learning with Deep Convolutional Generative Adversarial Networks",
+        "year": 2015,
+        "score": 0.685,
+        "label": "DECLINING"
+      },
+      "new": {
+        "title": "Diffusion Models Beat GANs on Image Synthesis",
+        "year": 2021,
+        "score": 0.8478,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "bidaf-vs-bert",
+      "kind": "replaced",
+      "old": {
+        "title": "Bidirectional Attention Flow for Machine Comprehension",
+        "year": 2016,
+        "score": 0.6269,
+        "label": "DECLINING"
+      },
+      "new": {
+        "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+        "year": 2019,
+        "score": 0.805,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "deepspeech-vs-whisper",
+      "kind": "replaced",
+      "old": {
+        "title": "Deep Speech: Scaling up end-to-end speech recognition",
+        "year": 2014,
+        "score": 0.674,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Robust Speech Recognition via Large-Scale Weak Supervision",
+        "year": 2023,
+        "score": 0.925,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "bahdanau-vs-transformer",
+      "kind": "replaced",
+      "old": {
+        "title": "Neural Machine Translation by Jointly Learning to Align and Translate",
+        "year": 2014,
+        "score": 0.73,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Attention Is All You Need",
+        "year": 2017,
+        "score": 0.865,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "seq2seq-vs-transformer",
+      "kind": "replaced",
+      "old": {
+        "title": "Sequence to Sequence Learning with Neural Networks",
+        "year": 2014,
+        "score": 0.73,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Attention Is All You Need",
+        "year": 2017,
+        "score": 0.865,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "rcnn-vs-rtdetr",
+      "kind": "replaced",
+      "old": {
+        "title": "Rich Feature Hierarchies for Accurate Object Detection and Semantic Segmentation",
+        "year": 2014,
+        "score": 0.67,
+        "label": "DECLINING"
+      },
+      "new": {
+        "title": "DETRs Beat YOLOs on Real-time Object Detection",
+        "year": 2024,
+        "score": 0.755,
+        "label": "CURRENT"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "word2vec-vs-bert",
+      "kind": "replaced",
+      "old": {
+        "title": "Efficient Estimation of Word Representations in Vector Space",
+        "year": 2013,
+        "score": 0.715,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+        "year": 2019,
+        "score": 0.895,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "alexnet-vs-convnextv2",
+      "kind": "replaced",
+      "old": {
+        "title": "ImageNet classification with deep convolutional neural networks",
+        "year": 2012,
+        "score": 0.58,
+        "label": "DECLINING"
+      },
+      "new": {
+        "title": "ConvNeXt V2: Co-designing and Scaling ConvNets with Masked Autoencoders",
+        "year": 2023,
+        "score": 0.8473,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "alphago-vs-muzero",
+      "kind": "replaced",
+      "old": {
+        "title": "Mastering the game of Go with deep neural networks and tree search",
+        "year": 2016,
+        "score": 0.76,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Mastering Atari, Go, chess and shogi by planning with a learned model",
+        "year": 2020,
+        "score": 0.7758,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "bn-vs-selu",
+      "kind": "control",
+      "old": {
+        "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+        "year": 2015,
+        "score": 0.835,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "Self-Normalizing Neural Networks",
+        "year": 2017,
+        "score": 0.6081,
+        "label": "DECLINING"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "resnet-vs-fractalnet",
+      "kind": "control",
+      "old": {
+        "title": "Deep Residual Learning for Image Recognition",
+        "year": 2016,
+        "score": 0.85,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "FractalNet: Ultra-Deep Neural Networks without Residuals",
+        "year": 2016,
+        "score": 0.5421,
+        "label": "DECLINING"
+      },
+      "ranked_right": true
+    },
+    {
+      "id": "adam-vs-amsgrad",
+      "kind": "control",
+      "old": {
+        "title": "Adam: A Method for Stochastic Optimization",
+        "year": 2014,
+        "score": 0.73,
+        "label": "FOUNDATIONAL"
+      },
+      "new": {
+        "title": "On the Convergence of Adam and Beyond",
+        "year": 2019,
+        "score": 0.7538,
+        "label": "FOUNDATIONAL"
+      },
+      "ranked_right": false
+    }
+  ],
+  "date": "2026-12-19",
+  "llm_coherence": true,
+  "model": "openai/gpt-oss-120b"
+}

@@ -87,8 +87,13 @@ def test_validate_inputs_keeps_valid_session_id():
 
 def test_search_query_removes_stopwords_as_whole_words_only():
     q = retriever._to_search_query("Is there consensus on whether the transformer was introduced?")
-    assert "there" in q.split() and "whether" in q.split()
+    assert q.split() == ["consensus", "transformer", "introduced"]
     assert "whe" not in q.split() and "re" not in q.split()
+
+
+def test_search_query_keeps_the_topic_words_within_the_cap():
+    q = retriever._to_search_query("Is batch normalization still needed in modern transformers?")
+    assert q == "batch normalization needed modern transformers"
 
 
 # --- Critic explanation text ------------------------------------------------

@@ -56,6 +56,9 @@ COUNTER_LIMIT_PER_QUESTION = 3
 MAX_QUERIES = int(os.environ.get("RECON_COUNTER_QUERIES", "2"))
 
 
+MAX_OPPOSING = 6  # the critic pairs at most 2 of them; the page lists the rest
+
+
 def is_enabled() -> bool:
     return os.environ.get("RECON_COUNTER_EVIDENCE", "1").strip() not in ("0", "false", "no")
 
@@ -163,12 +166,13 @@ def counter_evidence_node(state: ResearchState) -> ResearchState:
         # request is refused (429), which left this step with no candidates.
         papers: list[Paper] = []
         try:
-            papers += search_semantic_scholar(q, limit=COUNTER_LIMIT_PER_QUESTION, decay_config=decay_config)
+            papers += search_semantic_scholar(q, limit=COUNTER_LIMIT_PER_QUESTION, decay_config=decay_config,
+                                              embed=False)
         except Exception as e:  # never let counter-evidence break the main pipeline
             logger.warning(f"Counter-evidence S2 search failed for '{q}': {e}")
         try:
             raw = openalex_utils.search_openalex(q, max_results=COUNTER_LIMIT_PER_QUESTION)
-            papers += openalex_to_papers(q, raw, decay_config)
+            papers += openalex_to_papers(q, raw, decay_config, embed=False)
         except Exception as e:
             logger.warning(f"Counter-evidence OpenAlex search failed for '{q}': {e}")
         return papers
@@ -193,6 +197,9 @@ def counter_evidence_node(state: ResearchState) -> ResearchState:
             p.source = f"{p.source}+counter"
             opposing.append(p)
 
-    opposing.sort(key=lambda p: p.hybrid_score, reverse=True)
+    # Critiques must still be about the question: rank against it like the main search.
+    from src import relevance
+
+    opposing = relevance.rank(opposing, state.get("original_query", ""), decay_config, limit=MAX_OPPOSING)
     logger.info(f"Counter-evidence: {len(queries)} queries -> {len(opposing)} opposing candidates")
     return {**state, "opposing_papers": opposing}

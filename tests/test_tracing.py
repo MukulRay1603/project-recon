@@ -43,3 +43,19 @@ def test_every_chat_model_carries_the_usage_callback(monkeypatch):
     monkeypatch.delenv("RECON_LLM_PROVIDER", raising=False)
     model = llm_config.get_chat_model()
     assert tracing.USAGE_CALLBACK in model.callbacks
+
+
+def test_calls_in_worker_threads_count_for_the_step():
+    from src import tracing
+
+    class R:  # minimal LLMResult stand-in
+        generations = []
+        llm_output = {"token_usage": {"prompt_tokens": 3, "completion_tokens": 2}}
+
+    def node(state):
+        with tracing.Pool(max_workers=2) as pool:
+            list(pool.map(lambda _: tracing.USAGE_CALLBACK.on_llm_end(R()), range(4)))
+        return {}
+
+    out = tracing.traced("critic", node)({})
+    assert out["trace"][0]["llm_calls"] == 4 and out["trace"][0]["input_tokens"] == 12
