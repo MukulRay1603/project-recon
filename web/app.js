@@ -32,11 +32,11 @@
     NO_TEXT: ["v-none", "No text to check"],
   };
   const VERDICT = {
-    PASS: ["tone-good", "The evidence looks current and consistent."],
-    FORCED_PASS: ["tone-warn", "Answered after the maximum number of searches, so the evidence may be thin."],
-    STALE: ["tone-warn", "Much of the evidence is old or losing support."],
-    CONTRADICTED: ["tone-bad", "Retrieved papers disagree with each other."],
-    INSUFFICIENT: ["tone-warn", "Too few relevant papers were found."],
+    PASS: ["tone-good", "The evidence looks current and consistent.", "Evidence current"],
+    FORCED_PASS: ["tone-warn", "Answered after the maximum number of searches, so the evidence may be thin.", "Limited evidence"],
+    STALE: ["tone-warn", "Much of the evidence is old or losing support.", "Evidence dated"],
+    CONTRADICTED: ["tone-bad", "Retrieved papers disagree with each other.", "Evidence contested"],
+    INSUFFICIENT: ["tone-warn", "Too few relevant papers were found.", "Not enough evidence"],
   };
   const SIGNALS = [
     ["CURRENT", "Current"],
@@ -90,6 +90,54 @@
     if (target) return `<button type="button" class="cite" data-target="${esc(target)}" title="Open the cited source">[${body}]</button>`;
     return `<span class="cite">[${body}]</span>`;
   }
+  // Papers (0-based) a citation's text points to; "[Guo et al., 2024; Shen et al., 2020]" names two.
+  function citedPapers(body) {
+    const b = esc(body);
+    const isIndex = /^\d{1,2}(\s*[,\u2013-]\s*\d{1,2})*$/.test(b);
+    const targets = isIndex ? (b.match(/\d{1,2}/g) || []).map((n) => CITE.links[n])
+      : Object.entries(CITE.links).filter(([t]) => !/^\d+$/.test(t) && b.includes(t)).map(([, v]) => v);
+    return new Set(targets.filter((t) => t && t[0] === "P").map((t) => Number(t.slice(1)) - 1));
+  }
+
+  // Once the checks are in, each citation in the answer shows whether the
+  // cited paper backs the sentence it stands in. A citation to several papers
+  // shows the least favourable result.
+  const MARKS = { NOT_SUPPORTED: ["m-bad", "\u2715", "Not backed by the cited paper"],
+    PARTIAL: ["m-warn", "~", "Partly backed by the cited paper"], SUPPORTED: ["m-good", "\u2713", "Backed by the cited paper"] };
+  const plain = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  function markCitations() {
+    const rows = RESULT.support || [];
+    let marked = 0;
+    $("answer").querySelectorAll("button.cite").forEach((btn) => {
+      const block = btn.closest("li, p") || $("answer");
+      const range = document.createRange();
+      range.setStart(block, 0); range.setEndBefore(btn);
+      const part = range.cloneContents();
+      part.querySelectorAll(".cite").forEach((c) => c.remove());
+      const before = plain(part.textContent);
+      const papers = citedPapers(btn.textContent.replace(/^\[|\]$/g, ""));
+      let at = -1, hits = [];
+      for (const r of rows) {
+        if (!papers.has(r.paper)) continue;
+        const s = plain(r.sentence), i = before.lastIndexOf(s.slice(0, 24));
+        const n = Math.min(s.length, before.length - i);
+        // The text up to the citation must be this sentence, not just start with the same words.
+        if (i < 0 || before.length - i > s.length + 4 || before.slice(i, i + n) !== s.slice(0, n)) continue;
+        if (i > at) { at = i; hits = []; }
+        if (i === at) hits.push(r);
+      }
+      const worst = Object.keys(MARKS).map((v) => hits.find((r) => r.verdict === v)).find(Boolean);
+      if (!worst) return;
+      const [cls, glyph, text] = MARKS[worst.verdict];
+      btn.classList.add(cls);
+      btn.title = `${text}. Open the source to see the passage.`;
+      btn.setAttribute("aria-label", `${btn.textContent}. ${text}.`);
+      btn.style.setProperty("--n", Math.min(marked++, 14));
+      btn.insertAdjacentHTML("afterbegin", `<i class="cm" aria-hidden="true">${glyph}</i>`);
+    });
+    $("cite-key").classList.toggle("hidden", !marked);
+  }
+
   function inline(s) {
     return s
       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
@@ -170,6 +218,8 @@
     renderVerdict(res);
     countUp($("verdict"));
     $("answer").innerHTML = markdown(res.answer || "No answer was generated.");
+    markCitations();
+    $("asked").textContent = ASKED;
     [...$("answer").children].forEach((el, k) => el.style.setProperty("--i", Math.min(k, 14)));
     $("n-papers").textContent = (res.papers || []).length;
     $("n-counter").textContent = (res.counter_evidence || []).length;
@@ -192,6 +242,7 @@
     SOURCES.forEach((s) => { if (s.kind === "paper") s.stance = stance[String(s.idx)] || null; });
     renderVerdict(RESULT);
     $("n-checks").textContent = RESULT.support.length;
+    markCitations();
     renderTrace(RESULT);
     if (TAB === "checks") renderList();
     // Only the new blocks of an open paper change, so its scroll position and focus stay put.
@@ -214,8 +265,8 @@
 
   function renderVerdict(res) {
     const cc = res.citation_check || {};
-    const [tone, text] = res.answer_failed
-      ? ["tone-bad", "The language model could not be reached, so no answer was written. The papers below were still found and scored."]
+    const [tone, text, name] = res.answer_failed
+      ? ["tone-bad", "The language model could not be reached, so no answer was written. The papers below were still found and scored.", "No answer"]
       : VERDICT[res.verdict] || ["tone-info", ""];
     const papers = res.papers || [];
     const counter = res.counter_evidence || [];
@@ -236,7 +287,7 @@
     ];
     $("verdict").style.setProperty("--tone", `var(--${{ "tone-good": "current", "tone-warn": "decline", "tone-bad": "super" }[tone] || "accent"})`);
     $("verdict").innerHTML =
-      `<span class="badge ${tone}">${esc(res.answer_failed ? "NO ANSWER" : res.verdict || "UNKNOWN")}</span>` +
+      `<span class="badge ${tone}">${esc(name || res.verdict || "Unknown")}</span>` +
       `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
       `<ul class="facts">${facts.join("")}</ul>`;
   }

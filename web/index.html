@@ -49,11 +49,11 @@
     </div>
   </form>
   <div class="examples" aria-label="Example questions">
-    <span class="ex-label">Try</span>
+    <button type="button" id="demo" class="chip demo">See a finished example</button>
+    <span class="ex-label">or try</span>
     <button type="button" class="chip ex">Is speculative decoding lossless in practice?</button>
     <button type="button" class="chip ex">Does dropout still help when training large language models?</button>
     <button type="button" class="chip ex">Are LSTMs still competitive with transformers for time series?</button>
-    <button type="button" id="demo" class="chip demo">See a saved example run</button>
   </div>
 
   <section id="progress" class="card progress hidden" aria-label="Progress">
@@ -67,6 +67,7 @@
 
   <section id="result" class="result hidden">
     <p id="example-note" class="example-note hidden" role="note"></p>
+    <h2 id="asked" class="asked"></h2>
     <div id="verdict" class="card verdict reveal" style="--d:0"></div>
 
     <figure class="card timeline-card reveal" style="--d:1">
@@ -86,6 +87,10 @@
             <button id="download" type="button" class="btn ghost">Download .md</button>
           </div>
         </div>
+        <p id="cite-key" class="cite-key hidden">Checked against the paper:
+          <span class="m-good"><i class="cm" aria-hidden="true">&#10003;</i>backed</span>
+          <span class="m-warn"><i class="cm" aria-hidden="true">~</i>partly</span>
+          <span class="m-bad"><i class="cm" aria-hidden="true">&#10005;</i>not backed</span></p>
         <div id="answer" class="prose"></div>
         <details class="run">
           <summary>Run details</summary>

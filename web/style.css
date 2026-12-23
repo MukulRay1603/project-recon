@@ -60,8 +60,8 @@ h1, h2, h3 { color: var(--ink); }
 @keyframes blink { 50% { opacity: .3; } }
 
 /* ---------- hero ---------- */
-.hero { padding: 64px 0 28px; max-width: 820px; }
-.hero h1 { font: 500 clamp(2rem, 4.2vw, 3.1rem)/1.08 var(--serif); letter-spacing: -.015em; margin: 0 0 16px;
+.hero { padding: 64px 0 28px; max-width: 940px; }
+.hero h1 { font: 500 clamp(2rem, 4.2vw, 3.1rem)/1.08 var(--serif); letter-spacing: -.015em; margin: 0 0 16px; text-wrap: balance;
   font-variation-settings: "opsz" 72; }
 .lede { margin: 0; font-size: 1.06rem; line-height: 1.6; color: var(--ink-2); max-width: 62ch; }
 .hero > * { animation: rise .7s var(--ease) both; }
@@ -141,7 +141,7 @@ textarea::placeholder { color: var(--slate); opacity: .7; }
 /* verdict */
 .verdict { padding: 18px 20px; display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; align-items: center; position: relative; overflow: hidden; }
 .verdict::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tone, var(--accent)); }
-.badge { grid-row: span 2; align-self: start; font: 700 .76rem/1 var(--sans); letter-spacing: .06em; padding: 8px 11px; border-radius: var(--r-sm);
+.badge { grid-row: span 2; align-self: start; font: 600 .84rem/1 var(--sans); white-space: nowrap; padding: 8px 11px; border-radius: var(--r-sm);
   animation: pop .5s .2s var(--ease) both; }
 .v-text { margin: 0; font: 400 1.12rem/1.45 var(--serif); color: var(--ink); font-variation-settings: "opsz" 18; }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 6px 0 0; padding: 0; list-style: none; font-size: .8rem; color: var(--slate); }
@@ -175,7 +175,7 @@ textarea::placeholder { color: var(--slate); opacity: .7; }
 .answer-card { padding: 18px 24px 18px; }
 .actions { margin-left: auto; display: flex; gap: 6px; }
 .prose { font: 400 1.14rem/1.72 var(--serif); color: var(--ink); max-width: 66ch; font-variation-settings: "opsz" 16; }
-.prose h3 { font: 600 .78rem/1.4 var(--sans); letter-spacing: .02em; color: var(--slate); margin: 22px 0 4px; }
+.prose h3 { font: 600 1rem/1.4 var(--sans); color: var(--ink); margin: 28px 0 4px; }
 .prose h3:first-child { margin-top: 4px; }
 .prose p { margin: 8px 0 12px; }
 .prose ul { padding-left: 0; margin: 6px 0 12px; list-style: none; }
@@ -442,10 +442,30 @@ button.cite:hover { background: var(--accent); color: var(--accent-ink); transfo
 }
 
 /* Saved example run */
-.chip.demo { border-style: dashed; font-weight: 600; }
+.chip.demo { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.chip.demo:hover { background: var(--accent); color: var(--accent-ink); }
 .example-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: .9rem; line-height: 1.5;
   color: var(--ink-2); background: var(--raised); border: 1px dashed var(--slate); }
 
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Small timeline dots still get a 24px target. */
 .dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); border-radius: 50%; }
+
+/* The question heads its result. */
+.asked { font: 500 clamp(1.4rem, 2.6vw, 1.95rem)/1.2 var(--serif); letter-spacing: -.01em; margin: 6px 0 4px; max-width: 40ch;
+  text-wrap: balance; overflow-wrap: anywhere; }
+
+/* Check results on the citations themselves. */
+.m-good { --m: var(--current); --ms: var(--current-soft); }
+.m-warn { --m: var(--decline); --ms: var(--decline-soft); }
+.m-bad { --m: var(--super); --ms: var(--super-soft); }
+.cite.m-good, .cite.m-warn, .cite.m-bad { background: var(--ms); color: var(--m); }
+button.cite.m-good:hover, button.cite.m-warn:hover, button.cite.m-bad:hover { background: var(--m); color: var(--bg); }
+.cm { font-style: normal; font-weight: 700; margin-right: 4px; }
+.cite .cm { display: inline-block; animation: stamp .32s var(--ease) both; animation-delay: calc(var(--n, 0) * 70ms); }
+@keyframes stamp { from { opacity: 0; transform: scale(1.9); } }
+.cite-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 10px; font-size: .8rem; color: var(--slate); }
+.cite-key span { color: var(--m); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--rule-2) transparent; }
+@media (prefers-reduced-motion: reduce) { .cite .cm { animation: none; } }
