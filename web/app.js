@@ -221,6 +221,7 @@
     const counter = res.counter_evidence || [];
     const ss = res.support_summary || {};
     const facts = [
+      ...(res.off_topic ? ['<li class="warn">Outside machine learning, so the papers may fit poorly</li>'] : []),
       `<li><b>${papers.length}</b> papers</li>`,
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",

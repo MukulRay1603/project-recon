@@ -39,7 +39,9 @@ from src import llm_config, verify
 from src.validation import DECAY_OPTIONS, MAX_QUERY_CHARS, validate_inputs
 
 load_dotenv()
+logging.basicConfig(format="%(levelname)s: %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)  # other modules stay at warning, so questions are not logged
 
 RATE_LIMIT = 5          # requests
 RATE_WINDOW_S = 60.0    # per this many seconds, per client address
@@ -67,6 +69,26 @@ class RateLimiter:
 
 
 limiter = RateLimiter()
+
+
+class ClientDailyLimit:
+    """Questions per client address and UTC day, so one visitor cannot use up
+    the whole server's daily budget. In memory, like the other limits."""
+
+    def __init__(self, limit: int, today=lambda: datetime.now(timezone.utc).date()):
+        self.limit, self.today = limit, today
+        self._day, self._used = None, {}
+        self._lock = threading.Lock()
+
+    def take(self, key: str) -> bool:
+        with self._lock:
+            day = self.today()
+            if day != self._day:
+                self._day, self._used = day, {}
+            if self._used.get(key, 0) >= self.limit:
+                return False
+            self._used[key] = self._used.get(key, 0) + 1
+            return True
 
 
 class DailyBudget:
@@ -102,6 +124,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 budget = DailyBudget(_env_int("RECON_DAILY_LIMIT", 100))
+client_daily = ClientDailyLimit(_env_int("RECON_CLIENT_DAILY_LIMIT", 30))
 _slots = threading.BoundedSemaphore(_env_int("RECON_MAX_CONCURRENT", 2))
 
 
@@ -160,9 +183,23 @@ def client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def masked(address: str) -> str:
+    """Enough of an address to tell a visitor from a proxy, not to identify anyone."""
+    address = address.strip()
+    if ":" in address:
+        return ":".join(address.split(":")[:2]) + "::x"
+    return ".".join(address.split(".")[:2]) + ".x.x"
+
+
 def check_rate(request: Request) -> None:
-    if not limiter.allow(client_key(request)):
+    key = client_key(request)
+    forwarded = [masked(a) for a in request.headers.get("x-forwarded-for", "").split(",") if a.strip()]
+    logger.info(f"Client {masked(key)}, forwarded for {forwarded}")
+    if not limiter.allow(key):
         raise HTTPException(status_code=429, detail="Too many requests. Try again in a minute.")
+    if not client_daily.take(key):
+        raise HTTPException(status_code=429, detail="You have reached today's question limit for this demo. "
+                                                    "Try again tomorrow (it resets at 00:00 UTC).")
 
 
 class ResearchRequest(BaseModel):
@@ -227,6 +264,7 @@ def result_json(state: dict) -> dict:
         # Searches actually repeated; retry_count counts failed critiques.
         "retries": sum(t.get("node") == "retry_retriever" for t in state.get("trace") or []),
         "answer_failed": bool(state.get("answer_failed")),
+        "off_topic": bool(state.get("off_topic")),
         "answer": state.get("synthesized_position", ""),
         "claims": [c.__dict__ for c in state.get("claim_confidences") or []],
         "papers": _with_stance([_paper(p, scores) for p in state.get("retrieved_papers") or []],

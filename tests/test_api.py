@@ -24,6 +24,7 @@ def client(monkeypatch):
     monkeypatch.delenv("RECON_LLM_PROVIDER", raising=False)
     monkeypatch.setattr(api, "limiter", api.RateLimiter(limit=100))
     monkeypatch.setattr(api, "budget", api.DailyBudget(1000))
+    monkeypatch.setattr(api, "client_daily", api.ClientDailyLimit(1000))
     api.app.dependency_overrides[api._stream_fn] = lambda: fake_stream
     yield TestClient(api.app)
     api.app.dependency_overrides.clear()
@@ -253,3 +254,27 @@ def test_counter_evidence_keeps_its_source_link():
     p = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="abc", source="semantic_scholar+counter")
     j = api._paper(p, {})
     assert j["source"] == "semantic_scholar" and "semantic_scholar" in j["links"]
+
+
+def test_one_client_cannot_use_the_whole_day():
+    day = ["mon"]
+    lim = api.ClientDailyLimit(2, today=lambda: day[0])
+    assert [lim.take("a"), lim.take("a"), lim.take("a"), lim.take("b")] == [True, True, False, True]
+    day[0] = "tue"
+    assert lim.take("a")
+
+
+def test_logged_addresses_are_masked():
+    assert api.masked("203.0.113.7") == "203.0.x.x"
+    assert api.masked("2001:db8:1::7") == "2001:db8::x"
+
+
+def test_planner_flags_off_topic_questions(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.agents import planner
+    reply = "OFF_TOPIC\n1. What rice cooking methods are recommended?\n2. What are recent studies on rice texture?"
+    monkeypatch.setattr(planner, "get_llm", lambda: SimpleNamespace(invoke=lambda m: SimpleNamespace(content=reply)))
+    out = planner.planner_node({"original_query": "How do I cook rice?"})
+    assert out["off_topic"] and len(out["sub_questions"]) == 2
+    assert api.result_json(out)["off_topic"] is True

@@ -201,6 +201,7 @@ def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchSt
         "session_id": session_id,
         "session_context": None,
         "sub_questions": [],
+        "off_topic": False,
         "retrieved_papers": [],
         "citation_graph": {},
         "web_results": [],

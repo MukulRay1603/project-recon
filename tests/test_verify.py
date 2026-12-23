@@ -185,3 +185,25 @@ def test_failed_download_is_tried_again(monkeypatch):
     assert verify.fulltext("https://x.org/retry.pdf") is None
     assert verify.fulltext("https://x.org/retry.pdf") is None
     assert len(tries) == 2
+
+
+def test_pdf_reading_stops_at_the_deadline(monkeypatch, tmp_path):
+    import time
+    from types import SimpleNamespace
+
+    import pypdf
+
+    read = []
+
+    class Page:
+        def extract_text(self):
+            read.append(1)
+            time.sleep(0.05)
+            return "text"
+    monkeypatch.setattr(pypdf, "PdfReader", lambda b: SimpleNamespace(pages=[Page()] * 30))
+    monkeypatch.setattr(verify, "_download_pdf", lambda url, session=None: b"%PDF")
+    assert verify.fulltext("https://x.org/slow-deadline.pdf", deadline=time.monotonic() + 0.12) is None
+    assert 0 < len(read) < 10
+    before = len(read)
+    assert verify.fulltext("https://x.org/late-deadline.pdf", deadline=time.monotonic() - 1) is None
+    assert len(read) == before

@@ -117,7 +117,19 @@ def _public_host(host: str) -> bool:
 # PDFs are large next to a 512 MB server, so at most two are held in memory
 # at once in the whole process, including ones left over from a finished run.
 _PDF_SLOTS = threading.BoundedSemaphore(2)
+# Parsing is CPU work. One at a time finishes more papers before the deadline
+# than several sharing a slow CPU.
+_PARSE_LOCK = threading.Lock()
 PDF_TOTAL_TIMEOUT = 25  # seconds for a whole download; PDF_TIMEOUT is per read
+
+
+class OutOfTime(Exception):
+    """The time budget for reading PDFs is used up."""
+
+
+def _check_time(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        raise OutOfTime
 
 
 def _download_pdf(url: str, session=None) -> Optional[bytes]:
@@ -166,12 +178,13 @@ def _download_pdf(url: str, session=None) -> Optional[bytes]:
     return None
 
 
-def _pdf_text(blob: bytes) -> str:
+def _pdf_text(blob: bytes, deadline: float | None = None) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(blob))
     pages = []
     for page in reader.pages[:MAX_PDF_PAGES]:
+        _check_time(deadline)
         try:
             pages.append(page.extract_text() or "")
         except Exception as e:  # noqa: BLE001 - one bad page should not lose the rest
@@ -182,8 +195,9 @@ def _pdf_text(blob: bytes) -> str:
     return text[: m.start()] if m and m.start() > len(text) * 0.3 else text
 
 
-def fulltext(pdf_url: str, session=None) -> Optional[str]:
-    """Text of an open-access PDF, cached on disk; None when unavailable."""
+def fulltext(pdf_url: str, session=None, deadline: float | None = None) -> Optional[str]:
+    """Text of an open-access PDF, cached on disk; None when unavailable or
+    not finished by `deadline` (time.monotonic)."""
     if not pdf_url or not enabled("RECON_FULLTEXT"):
         return None
     from src.retriever_utils import _cache_get, _cache_key, _cache_set
@@ -194,11 +208,16 @@ def fulltext(pdf_url: str, session=None) -> Optional[str]:
         return cached[0] or None
     text = ""
     with _PDF_SLOTS:
+        if deadline is not None and time.monotonic() > deadline:
+            return None
         blob = _download_pdf(pdf_url, session=session)
         if not blob:
             return None  # not cached: the host may answer next time
         try:
-            text = _pdf_text(blob)
+            with _PARSE_LOCK:
+                text = _pdf_text(blob, deadline)
+        except OutOfTime:
+            return None  # not cached: only part of it was read
         except ImportError:
             logger.error("pypdf is not installed, so no PDF can be read")
             return None
@@ -320,16 +339,20 @@ def judge_support(pairs: list[tuple[str, str]], invoke=None) -> list[Optional[di
     return [by_index.get(i) for i in range(1, len(pairs) + 1)]
 
 
+def _fulltext_budget() -> float:
+    try:
+        return float(os.environ.get("RECON_FULLTEXT_BUDGET_S", "45"))
+    except ValueError:
+        return 45.0
+
+
 def _texts_within_budget(wanted: list[int], read) -> dict[int, Optional[str]]:
     """Full texts read within RECON_FULLTEXT_BUDGET_S seconds (default 45).
     A small free server parses PDFs slowly; papers that are not ready in time
     are checked against their abstract instead of holding up the checks."""
     from concurrent.futures import wait
 
-    try:
-        budget = float(os.environ.get("RECON_FULLTEXT_BUDGET_S", "45"))
-    except ValueError:
-        budget = 45.0
+    budget = _fulltext_budget()
     pool = ThreadPoolExecutor(max_workers=4)
     jobs = {pool.submit(read, i): i for i in wanted}
     done, late = wait(jobs, timeout=budget)
@@ -351,7 +374,8 @@ def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=
     shown = list(papers or [])[:8]
     sents = cited_sentences(answer, links)
     wanted = sorted({i for _, idx in sents for i in idx if 0 <= i < len(shown)})
-    text_for = text_for or (lambda p: fulltext(getattr(p, "pdf_url", "")))
+    deadline = time.monotonic() + _fulltext_budget()
+    text_for = text_for or (lambda p: fulltext(getattr(p, "pdf_url", ""), deadline=deadline))
     texts = _texts_within_budget(wanted, lambda i: text_for(shown[i]))
 
     rows, items = [], []

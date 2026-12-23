@@ -82,6 +82,7 @@ class ResearchState(TypedDict):
     # --- Planner output ---
     session_context: Optional[SessionContext]
     sub_questions: list[str]
+    off_topic: bool                       # planner: the question is not about ML or computing
 
     # --- Retriever output ---
     retrieved_papers: list[Paper]

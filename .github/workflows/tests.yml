@@ -26,7 +26,9 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q tests
       - name: Dependency audit (known CVEs)
-        run: pip-audit -r requirements-dev.txt
+        # CVE-2026-137940: a crash in Pillow's ImageMath, which nothing here
+        # calls. No fixed release on 2026-12-23; remove this once there is one.
+        run: pip-audit -r requirements-dev.txt --ignore-vuln CVE-2026-137940
       # Reported, not blocking: an advisory in a transitive package with no
       # fixed release would otherwise stop every change.
       - name: Dependency audit of the server packages (report)

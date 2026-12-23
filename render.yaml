@@ -26,6 +26,10 @@ services:
       # Smaller PDFs only: the free server has 512 MB of memory.
       - key: RECON_MAX_PDF_MB
         value: "8"
+      # The free CPU parses a paper in several seconds; the rest of the papers
+      # are checked against their abstracts.
+      - key: RECON_FULLTEXT_BUDGET_S
+        value: "25"
       # The page is also served from GitHub Pages (instant, no cold start);
       # this lets that page call the API.
       - key: RECON_CORS_ORIGINS

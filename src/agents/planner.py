@@ -37,6 +37,8 @@ Rules:
 - Each sub-question must be self-contained and searchable on its own.
 - If session context is provided, do NOT re-ask questions already answered.
 - Keep each sub-question under 20 words.
+- If the query is clearly not about machine learning, AI, statistics or computing,
+  write OFF_TOPIC on the first line, then the numbered list as usual.
 
 Example output:
 1. What are the foundational methods for KV cache compression in transformers?
@@ -88,7 +90,10 @@ def planner_node(state: ResearchState) -> ResearchState:
     for i, q in enumerate(sub_questions, 1):
         logger.info(f"  {i}. {q}")
 
-    return {**state, "sub_questions": sub_questions}
+    off_topic = raw.upper().startswith("OFF_TOPIC")
+    if off_topic:
+        logger.info("Planner: question is outside machine learning")
+    return {**state, "sub_questions": sub_questions, "off_topic": off_topic}
 
 
 def _parse_numbered_list(text: str) -> list[str]:

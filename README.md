@@ -43,7 +43,7 @@ Papers that OpenAlex marks as retracted get the label RETRACTED and a score of 0
 
 **Verifier** (`src/verify.py`). The citation check above only confirms that a cited paper was retrieved. The verifier checks what the paper says:
 
-- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB, or 8 MB on the Render blueprint, and 30 pages; PDFs not read within `RECON_FULLTEXT_BUDGET_S`, 45 s by default, fall back to the abstract; public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the two closest passages, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against them, the paper's title and its abstract. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
+- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB, or 8 MB on the Render blueprint, and 30 pages; PDFs not read within `RECON_FULLTEXT_BUDGET_S`, 45 s by default and 25 s on Render, fall back to the abstract; public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the two closest passages, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against them, the paper's title and its abstract. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
 - **Citation stance:** for each cited paper, up to 100 sentences in which later papers cite it come from Semantic Scholar. Phrases such as "failed to replicate" or "consistent with" pick candidates, and an LLM call confirms which are supporting or contrasting. Without an LLM the phrase match is shown and labelled as such.
 
 Measured on one paper (Hoffmann et al., 2022, 48,346 characters of text, cold cache, no LLM key): 8.7 to 11.6 s to download and read the PDF, 2.3 s for the passage search including loading the model, 0.7 s for the citation contexts (`scripts/live_checks/check_verify_live.py`).
@@ -222,11 +222,12 @@ curl -X POST localhost:8000/research -H "Content-Type: application/json" \
 - `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
 - `POST /research/stream` sends one server-sent `step` event per pipeline step, a `result` event as soon as the answer is written, and a `checks` event with the verifier's findings.
 
-Inputs follow the same rules as the UI. Three in-memory limits (per process) keep a free deployment within its LLM quota and memory:
+Inputs follow the same rules as the UI. Four in-memory limits (per process) keep a free deployment within its LLM quota and memory:
 
 | Limit | Default | Setting | Reply when reached |
 | --- | --- | --- | --- |
 | Per client address | 5 questions a minute | | 429 |
+| Per client address, per day | 30 questions (UTC day) | `RECON_CLIENT_DAILY_LIMIT` | 429 until 00:00 UTC |
 | Whole server | 100 questions a day (UTC) | `RECON_DAILY_LIMIT` | 429 until 00:00 UTC |
 | Running at once | 2 | `RECON_MAX_CONCURRENT` | 503 with `Retry-After: 60` |
 
