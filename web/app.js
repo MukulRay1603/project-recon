@@ -232,7 +232,7 @@
   function markdown(text) {
     const out = [];
     let list = false, para = [];
-    const flush = () => { if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; } };
+    const flush = () => { if (para.length) { out.push(`<p>${inline(para.join(" ").replace(/\n\s*/g, "<br>").replace(/(<br>)+$/, ""))}</p>`); para = []; } };
     for (const raw of esc(text).split("\n")) {
       const line = raw.trim();
       const h = line.match(/^(#{1,4})\s+(.*)$/);
@@ -240,7 +240,10 @@
       if (h || !line || line === "---") { flush(); if (list) { out.push("</ul>"); list = false; } }
       if (h) out.push(`<h3>${inline(h[2])}</h3>`);
       else if (li) { flush(); if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
-      else if (line && line !== "---") { if (list) { out.push("</ul>"); list = false; } para.push(line); }
+      else if (line && line !== "---") { if (list) { out.push("</ul>"); list = false; }
+        if (/^\*\*\[/.test(line)) flush();  // each paper of the trust summary starts its own block
+        para.push(/ {2}$/.test(raw) ? `${line}\n` : line);  // two trailing spaces are a line break
+      }
     }
     flush();
     if (list) out.push("</ul>");

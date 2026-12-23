@@ -334,7 +334,7 @@ Synthesize a research position on this query using the evidence above."""
             trust_lines.append(
                 f"**[{citation_label}]**  \n"
                 f"Reliability: {reliability_label}  \n"
-                f"Reason: {reason_val}\n"
+                f"Reason: {reason_val}\n\n"
             )
         position = position + "".join(trust_lines)
 

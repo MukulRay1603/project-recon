@@ -10,7 +10,7 @@ Standard retrieval-augmented generation (RAG) ranks papers by similarity to the 
 - **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
 - **Version 1:** the original Gradio app and earlier work branches are archived in a private repository.
 
-![A question typed into RECON, the pipeline steps, the cited answer with each citation marked as backed or not, and a cited paper opened next to its checks](docs/demo.gif)
+![A question typed into RECON, the pipeline steps, the cited answer with each cited sentence highlighted by what its check found, and a cited paper opened next to its checks](docs/demo.gif)
 
 *A real local run, recorded on 23 December 2026. Only the waiting is sped up, and the recording says where ([video](docs/demo.mp4)).*
 
