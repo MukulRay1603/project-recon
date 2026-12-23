@@ -44,8 +44,10 @@ One paragraph (3-4 sentences) summarizing the current state of the field. Lead w
 Format: • **Term**: finding [Citation]
 
 ## Active Debates
-1-2 paragraphs on where the field actively disagrees. Name both camps explicitly with citations.
-If no contradiction was flagged, write one paragraph on open questions instead.
+One paragraph. If the papers' own findings conflict, state each finding in its own sentence with its
+citation, and say what differs (task, scale, data, metric). If they do not conflict, describe the
+limits and open questions the papers themselves report. Never invent camps, and never say a paper
+argues, agrees or disagrees with a position its abstract does not state.
 
 ## Outlook
 2-3 sentences on where the field is heading and what problems remain unsolved.
@@ -59,6 +61,10 @@ Rules:
 - Claim only what the cited paper's title or abstract says. Give a number, rate or
   comparison only if it appears in that abstract; otherwise describe the finding
   without it. Do not cite a paper for a general statement it does not make.
+- One finding per sentence, with the citation of the paper that reports it at the end of that sentence.
+  Put two papers in one sentence only if each of them reports the whole sentence.
+- Your own summaries, comparisons and conclusions ("the field is divided", "this implies") carry no
+  citation. Word them as your reading of the evidence, for example "Taken together, these results suggest".
 - Be precise and technical. This is for ML researchers.
 - Bold key technical terms using **term** markdown syntax.
 - Keep each section tight — no filler sentences.
@@ -213,7 +219,7 @@ def synthesizer_node(state: ResearchState) -> ResearchState:
     # Build the synthesis prompt
     verdict_note = ""
     if is_contradicted:
-        verdict_note = "\nNOTE: The critic detected a contradiction in the evidence. Explicitly name both camps.\n"
+        verdict_note = "\nNOTE: The critic detected a contradiction in the evidence. State each conflicting finding with its own citation.\n"
     elif critic_verdict == "FORCED_PASS":
         verdict_note = "\nNOTE: Evidence is limited. Acknowledge uncertainty where appropriate.\n"
 

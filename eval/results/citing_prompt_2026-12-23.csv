@@ -1,0 +1,33 @@
+question,prompt,critic_verdict,words,citations,papers_cited,supported,partial,not_supported
+Are LSTMs still competitive with transformers for time series?,new,PASS,385,11,7,8,3,0
+Are LSTMs still competitive with transformers for time series?,new,PASS,456,10,7,4,5,1
+Are LSTMs still competitive with transformers for time series?,old,PASS,422,20,7,5,8,6
+Are LSTMs still competitive with transformers for time series?,old,PASS,444,16,7,6,8,2
+Are diffusion models better than GANs for image synthesis?,new,PASS,383,10,7,6,1,2
+Are diffusion models better than GANs for image synthesis?,new,PASS,371,10,6,7,3,0
+Are diffusion models better than GANs for image synthesis?,old,PASS,392,15,6,8,2,5
+Are diffusion models better than GANs for image synthesis?,old,PASS,406,13,6,7,6,0
+Can graph neural networks be made deep without oversmoothing?,new,PASS,434,11,4,3,4,0
+Can graph neural networks be made deep without oversmoothing?,new,PASS,357,13,3,3,3,0
+Can graph neural networks be made deep without oversmoothing?,old,PASS,447,11,3,4,1,0
+Can graph neural networks be made deep without oversmoothing?,old,PASS,428,15,5,4,3,3
+Do large batch sizes hurt generalization?,new,STALE,373,9,2,4,1,0
+Do large batch sizes hurt generalization?,new,STALE,358,8,2,7,1,0
+Do large batch sizes hurt generalization?,old,STALE,398,14,2,4,1,3
+Do large batch sizes hurt generalization?,old,STALE,365,14,2,1,5,2
+Does chain-of-thought prompting reflect how the model reasons?,new,PASS,458,9,5,9,0,0
+Does chain-of-thought prompting reflect how the model reasons?,new,PASS,469,9,5,9,0,0
+Does chain-of-thought prompting reflect how the model reasons?,old,PASS,461,14,5,13,0,1
+Does chain-of-thought prompting reflect how the model reasons?,old,PASS,438,10,5,5,0,5
+Does dropout still help when training large language models?,new,PASS,348,8,2,6,2,0
+Does dropout still help when training large language models?,new,PASS,387,8,2,8,0,0
+Does dropout still help when training large language models?,old,PASS,407,8,3,5,2,1
+Does dropout still help when training large language models?,old,PASS,408,7,3,5,1,1
+Is DPO better than PPO for aligning language models?,new,PASS,478,12,7,8,4,0
+Is DPO better than PPO for aligning language models?,new,PASS,375,10,5,8,2,0
+Is DPO better than PPO for aligning language models?,old,PASS,449,14,4,8,2,4
+Is DPO better than PPO for aligning language models?,old,PASS,452,12,7,4,5,3
+Is speculative decoding lossless in practice?,new,PASS,388,10,5,7,1,0
+Is speculative decoding lossless in practice?,new,PASS,385,11,6,4,3,3
+Is speculative decoding lossless in practice?,old,PASS,462,13,7,9,1,2
+Is speculative decoding lossless in practice?,old,PASS,441,11,6,4,2,3

@@ -198,6 +198,17 @@ The report gives the mean, minimum and maximum over runs for these metrics:
 
 The per-question CSVs are committed with the report.
 
+### Do the cited papers back the answer? (measured)
+
+The writer's instructions were changed on 23 December 2026: one finding per sentence with its own citation, no citation on the writer's own conclusions, and no invented "camps". Both versions wrote answers from the same retrieved papers for 8 questions, twice each (16 answers per version). Every cited sentence was then judged against the cited paper. Per-answer data: [`eval/results/citing_prompt_2026-12-23.csv`](eval/results/citing_prompt_2026-12-23.csv).
+
+| Writer instructions | Claims checked | Backed | Partly backed | Not backed | Words per answer |
+|---|---|---|---|---|---|
+| Before | 180 | 92 (51%) | 47 (26%) | 41 (23%) | 426 |
+| After | 140 | 101 (72%) | 33 (24%) | 6 (4%) | 400 |
+
+The judge is the same model that writes the answers (gpt-oss-120b) and its verdicts were not checked by a person, so read this as a comparison of the two versions, not as an accuracy score. Eight questions is a small sample.
+
 ### Reliability labels against known replacements
 
 `eval/superseded/pairs.json` holds 14 pairs of papers, each with a question and a sourced reason. In 11 pairs the later paper replaced the older one's result (Chinchilla and Kaplan's scaling laws, diffusion models and GANs, the Transformer and recurrent translation models, and others). In 3 control pairs a later paper proposed a replacement that did not displace the original (Adam and AMSGrad, batch normalization and SELU, ResNet and FractalNet). Without the controls, a rule that always prefers newer papers would score perfectly. `python eval/superseded/run.py` fetches each paper from OpenAlex and scores the pair for its question.

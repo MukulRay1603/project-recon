@@ -172,9 +172,9 @@ def test_license_boilerplate_is_not_support():
 
 def test_slow_pdfs_fall_back_to_the_abstract(monkeypatch):
     import threading
-    monkeypatch.setenv("RECON_FULLTEXT_BUDGET_S", "0.1")
+    monkeypatch.setenv("RECON_FULLTEXT_BUDGET_S", "1")
     release = threading.Event()
-    out = verify._texts_within_budget([0, 1], lambda i: "text" if i == 0 else release.wait(5))
+    out = verify._texts_within_budget([0, 1], lambda i: "text" if i == 0 else release.wait(30))
     release.set()
     assert out == {0: "text"}
 
@@ -187,23 +187,22 @@ def test_failed_download_is_tried_again(monkeypatch):
     assert len(tries) == 2
 
 
-def test_pdf_reading_stops_at_the_deadline(monkeypatch, tmp_path):
+def test_pdf_reading_stops_at_the_deadline(monkeypatch):
     import time
     from types import SimpleNamespace
 
     import pypdf
 
-    read = []
+    clock = [0.0]  # advances one second per page, so the test does not depend on machine speed
+    monkeypatch.setattr(verify, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=time.sleep))
 
     class Page:
         def extract_text(self):
-            read.append(1)
-            time.sleep(0.05)
+            clock[0] += 1
             return "text"
     monkeypatch.setattr(pypdf, "PdfReader", lambda b: SimpleNamespace(pages=[Page()] * 30))
     monkeypatch.setattr(verify, "_download_pdf", lambda url, session=None: b"%PDF")
-    assert verify.fulltext("https://x.org/slow-deadline.pdf", deadline=time.monotonic() + 0.12) is None
-    assert 0 < len(read) < 10
-    before = len(read)
-    assert verify.fulltext("https://x.org/late-deadline.pdf", deadline=time.monotonic() - 1) is None
-    assert len(read) == before
+    assert verify.fulltext("https://x.org/slow-deadline.pdf", deadline=2.5) is None
+    assert clock[0] == 3  # stopped at the first check past the deadline
+    assert verify.fulltext("https://x.org/late-deadline.pdf", deadline=1) is None
+    assert clock[0] == 3  # nothing was read once the time was up

@@ -90,7 +90,7 @@ def planner_node(state: ResearchState) -> ResearchState:
     for i, q in enumerate(sub_questions, 1):
         logger.info(f"  {i}. {q}")
 
-    off_topic = raw.upper().startswith("OFF_TOPIC")
+    off_topic = "OFF_TOPIC" in raw.upper()[:30]  # the model may add bold marks
     if off_topic:
         logger.info("Planner: question is outside machine learning")
     return {**state, "sub_questions": sub_questions, "off_topic": off_topic}

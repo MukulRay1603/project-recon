@@ -52,6 +52,7 @@
   const num = (n) => Number(n || 0).toLocaleString("en-US");
   const yr = (y) => (Number(y) > 0 ? String(y) : "n.d.");
   const signalClass = (p) => (p.retracted ? "s-RETRACTED" : p.kind === "counter" ? "s-COUNTER" : p.label ? `s-${p.label}` : "");
+  const webUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");  // only web addresses become links
   const linkAttrs = 'target="_blank" rel="noopener noreferrer"';
 
   // ---------- state ----------
@@ -217,6 +218,7 @@
 
   // ---------- result ----------
   function render(res) {
+    res.web = (res.web || []).map((w) => ({ ...w, url: webUrl(w.url) }));
     RESULT = res;
     const cc = res.citation_check || {};
     CITE = { bad: new Set((cc.ungrounded || []).map((c) => esc(c))), links: {} };
@@ -556,7 +558,7 @@
       : "";
     const source = { semantic_scholar: "Semantic Scholar", openalex: "OpenAlex" }[p.source] || p.source || "";
     const cited = citedIn(p);
-    const L = p.links || {};
+    const L = Object.fromEntries(Object.entries(p.links || {}).filter(([, u]) => webUrl(u)));
     const links = [
       L.pdf && `<a class="btn primary" href="${esc(L.pdf)}" ${linkAttrs}>Read PDF</a>`,
       L.doi && `<a class="btn${L.pdf ? "" : " primary"}" href="${esc(L.doi)}" ${linkAttrs}>Publisher page</a>`,

@@ -30,6 +30,7 @@ data/cache/
 eval/results/*
 !eval/results/summary.csv
 !eval/results/README.md
+!eval/results/citing_prompt_2026-12-23.csv
 eval/survey_sources.json
 eval/survey_sources_summary.txt
 
