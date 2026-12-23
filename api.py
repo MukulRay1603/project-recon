@@ -189,7 +189,7 @@ def paper_links(p) -> dict:
     if p.doi:
         links["doi"] = f"https://doi.org/{p.doi}"
     pid = p.paper_id or ""
-    if p.source == "semantic_scholar" and pid and "/" not in pid:
+    if (p.source or "").removesuffix("+counter") == "semantic_scholar" and pid and "/" not in pid:
         links["semantic_scholar"] = f"https://www.semanticscholar.org/paper/{quote(pid)}"
     if pid.startswith("openalex:https://openalex.org/W"):
         links["openalex"] = pid.removeprefix("openalex:")
@@ -202,7 +202,7 @@ def paper_links(p) -> dict:
 def _paper(p, scores: dict) -> dict:
     rs = scores.get(p.paper_id) or {}
     return {"title": p.title, "year": p.year, "doi": p.doi or None, "citations": p.citation_count,
-            "source": p.source, "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
+            "source": (p.source or "").removesuffix("+counter"), "reliability": rs.get("score"), "label": rs.get("dominant_signal"),
             "reason": rs.get("reason"), "authors": list(p.authors or [])[:12],
             "abstract": (p.abstract or "")[:4000], "venue": getattr(p, "venue", "") or "",
             "retracted": bool(getattr(p, "is_retracted", False)), "links": paper_links(p)}
@@ -224,7 +224,9 @@ def result_json(state: dict) -> dict:
     return {
         "verdict": state.get("critic_verdict", ""),
         "critic_notes": state.get("critic_notes", ""),
-        "retries": state.get("retry_count", 0),
+        # Searches actually repeated; retry_count counts failed critiques.
+        "retries": sum(t.get("node") == "retry_retriever" for t in state.get("trace") or []),
+        "answer_failed": bool(state.get("answer_failed")),
         "answer": state.get("synthesized_position", ""),
         "claims": [c.__dict__ for c in state.get("claim_confidences") or []],
         "papers": _with_stance([_paper(p, scores) for p in state.get("retrieved_papers") or []],

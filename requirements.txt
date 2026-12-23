@@ -1,5 +1,5 @@
-# Runtime dependencies. Gradio itself is installed by Hugging Face Spaces from
-# `sdk_version` in README.md; for a local run install requirements-app.txt.
+# Runtime dependencies of the server (the Docker image installs these). For the
+# older Gradio UI install requirements-app.txt.
 # Minimum versions include fixes for published security advisories
 # (see docs/AUDIT_2026-12.md).
 
@@ -13,6 +13,8 @@ pydantic>=2.7
 requests>=2.33.0
 ddgs
 tavily-python
+# Reads open-access PDFs for the support check (src/verify.py)
+pypdf>=6.8.0
 # Embeddings via ONNX Runtime (no PyTorch). To use PyTorch instead, install
 # sentence-transformers and set RECON_EMBEDDER=sentence-transformers.
 fastembed>=0.7

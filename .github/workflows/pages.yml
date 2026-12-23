@@ -35,7 +35,7 @@ jobs:
           case "$API_URL" in https://*) ;; *) echo "RECON_API_URL must start with https://"; exit 1;; esac
           mkdir -p _site/static
           cp web/index.html _site/
-          cp -r web/app.js web/style.css web/fonts web/example.json _site/static/
+          cp -r web/app.js web/style.css web/fonts web/example.json web/icon.svg web/preview.png _site/static/
           printf 'window.RECON_API = %s;\n' "$(printf '%s' "$API_URL" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()))')" > _site/static/config.js
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5

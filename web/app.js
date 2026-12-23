@@ -194,12 +194,29 @@
     $("n-checks").textContent = RESULT.support.length;
     renderTrace(RESULT);
     if (TAB === "checks") renderList();
-    if ($("reader").open) drawReader();  // the open paper may now have checks and stance
+    // Only the new blocks of an open paper change, so its scroll position and focus stay put.
+    if ($("reader").open) $("r-late").innerHTML = lateBlocks(SOURCES[READER_ORDER[READER_AT]]);
+    announce("Claim checks finished.");
   }
+
+  // The stream ended before the checks arrived: say so instead of waiting forever.
+  function dropChecks() {
+    if (!RESULT || !RESULT.checks_pending) return;
+    Object.assign(RESULT, { checks_pending: false, checks_failed: true });
+    renderVerdict(RESULT);
+    $("n-checks").textContent = "0";
+  }
+
+  // Tells screen readers about results that appear without a page change.
+  function announce(text) { $("live").textContent = text; }
+
+  function lateBlocks(p) { return supportBlock(p) + stanceBlock(p); }
 
   function renderVerdict(res) {
     const cc = res.citation_check || {};
-    const [tone, text] = VERDICT[res.verdict] || ["tone-info", ""];
+    const [tone, text] = res.answer_failed
+      ? ["tone-bad", "The language model could not be reached, so no answer was written. The papers below were still found and scored."]
+      : VERDICT[res.verdict] || ["tone-info", ""];
     const papers = res.papers || [];
     const counter = res.counter_evidence || [];
     const ss = res.support_summary || {};
@@ -208,6 +225,7 @@
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",
       ...(res.checks_pending ? ['<li class="pending">Checking cited claims against the paper text…</li>'] : []),
+      ...(res.checks_failed ? ['<li class="warn">The claim checks did not finish</li>'] : []),
       ...(ss.checked ? [`<li><b>${ss.supported} of ${ss.checked}</b> cited claims backed by the paper text</li>`] : []),
       ...(ss.not_supported ? [`<li class="warn"><b>${ss.not_supported}</b> not backed, see Checks</li>`] : []),
       `<li><b>${esc(res.retries)}</b> extra searches</li>`,
@@ -217,7 +235,7 @@
     ];
     $("verdict").style.setProperty("--tone", `var(--${{ "tone-good": "current", "tone-warn": "decline", "tone-bad": "super" }[tone] || "accent"})`);
     $("verdict").innerHTML =
-      `<span class="badge ${tone}">${esc(res.verdict || "UNKNOWN")}</span>` +
+      `<span class="badge ${tone}">${esc(res.answer_failed ? "NO ANSWER" : res.verdict || "UNKNOWN")}</span>` +
       `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
       `<ul class="facts">${facts.join("")}</ul>`;
   }
@@ -495,7 +513,7 @@
       `<div class="r-links">${links}</div>` +
       rel +
       (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") +
-      supportBlock(p) + stanceBlock(p);
+      `<div id="r-late">${lateBlocks(p)}</div>`;
     body.scrollTop = 0;
     $("r-copy").addEventListener("click", (e) => copyText(reference(p), e.currentTarget, "Copied"));
   }
@@ -622,6 +640,7 @@
           hideTimer = setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
           if (payload.session_id) store.set("recon-session", payload.session_id, "sessionStorage");
           render(payload);
+          announce(payload.answer_failed ? "No answer could be written." : `Answer ready. Verdict: ${payload.verdict}.`);
         } else if (ev === "checks") {
           applyChecks(payload);
         } else if (ev === "error") {
@@ -630,7 +649,10 @@
       }
     }
     if (!got) throw new Error("The connection closed before a result arrived. Try again.");
+    } catch (err) {
+      if (!got) throw err;  // with the answer on screen, only the checks were lost
     } finally {
+      dropChecks();
       clearTimeout(idle.t);
       reader.cancel().catch(() => {});
     }
@@ -654,6 +676,7 @@
       const r = await fetch("static/example.json", { cache: "force-cache" });
       if (!r.ok) throw new Error(String(r.status));
       const ex = await r.json();
+      if (go.disabled) return;  // a live run started meanwhile
       $("error").classList.add("hidden");
       $("progress").classList.add("hidden");
       ASKED = ex.question || "";
@@ -666,7 +689,7 @@
     } catch {
       $("error").textContent = "The saved example could not be loaded.";
       $("error").classList.remove("hidden");
-    } finally { btn.disabled = false; }
+    } finally { btn.disabled = go.disabled; }
   });
 
   $("ask").addEventListener("submit", async (e) => {
@@ -675,14 +698,14 @@
     const question = q.value.trim();
     if (!question || go.disabled) return;
     ASKED = question;
-    go.disabled = true; go.classList.add("busy"); go.querySelector(".go-label").textContent = "Researching";
+    go.disabled = $("demo").disabled = true; go.classList.add("busy"); go.querySelector(".go-label").textContent = "Researching";
     try { await run(question, $("decay").value); }
     catch (err) {
       $("progress").classList.add("hidden");
       $("error").textContent = err.message || String(err);
       $("error").classList.remove("hidden");
     }
-    finally { health(); go.disabled = false; go.classList.toggle("busy", false); go.querySelector(".go-label").textContent = "Research"; }
+    finally { health(); go.disabled = $("demo").disabled = false; go.classList.toggle("busy", false); go.querySelector(".go-label").textContent = "Research"; }
   });
 
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
@@ -696,7 +719,9 @@
   });
   $("filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-filter]");
-    if (b) { FILTER = b.dataset.filter; renderFilters(); renderList(); }
+    if (!b) return;
+    FILTER = b.dataset.filter; renderFilters(); renderList();
+    $("filters").querySelector('[aria-pressed="true"]')?.focus();  // the chips were rebuilt
   });
   $("sort").addEventListener("change", (e) => { SORT = e.target.value; renderList(); });
   $("list").addEventListener("click", (e) => {

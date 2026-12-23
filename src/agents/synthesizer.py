@@ -106,8 +106,8 @@ def _format_evidence(papers: list[Paper], web_results: list[WebResult]) -> str:
             if getattr(p, "is_retracted", False) else ""
         lines.append(
             f"\n[{i}] {data(p.title, 300)}\n{flag}"
-            f"    Authors: {author_str} | Year: {p.year} | Citations: {p.citation_count}\n"
-            f"    Abstract: {data(p.abstract, 300)}"
+            f"    Authors: {data(author_str, 200)} | Year: {p.year} | Citations: {p.citation_count}\n"
+            f"    Abstract: {data(p.abstract, 1200)}"
         )
 
     if web_results:
@@ -137,11 +137,11 @@ def _extract_claims(
 ) -> list[Claim]:
     """Use LLM to extract and score individual claims from the position."""
     paper_titles = "\n".join(
-        f"- {p.title} ({p.year})" for p in papers[:8]
+        f"- {data(p.title, 300)} ({p.year})" for p in papers[:8]
     )
 
     prompt = f"""Research position:
-{position[:1500]}
+{data(position, 1500)}
 
 Available source papers:
 {paper_titles}
@@ -204,7 +204,7 @@ def synthesizer_node(state: ResearchState) -> ResearchState:
     if session_ctx and session_ctx.prior_positions:
         recent = session_ctx.prior_positions[-2:]
         prior_context = "\n\nPrior session context:\n" + "\n".join(
-            f"- {p[:200]}" for p in recent
+            f"- {data(p, 200)}" for p in recent
         )
 
     # Format evidence
@@ -226,6 +226,7 @@ Synthesize a research position on this query using the evidence above."""
 
     logger.info(f"Synthesizer: generating position for '{query[:50]}'")
 
+    answer_failed = False
     try:
         response = get_llm().invoke([
             SystemMessage(content=SYNTHESIZER_SYSTEM),
@@ -235,6 +236,7 @@ Synthesize a research position on this query using the evidence above."""
     except Exception as e:
         # Log the details; never put raw exception text into the user's answer.
         logger.error(f"Synthesizer LLM call failed: {e}")
+        answer_failed = True
         raw = ("The answer could not be written because the language model call failed. "
                "The retrieved papers are listed below; please try again.")
 
@@ -250,7 +252,7 @@ Synthesize a research position on this query using the evidence above."""
     position = position + citation_note(citation_report)
 
     # Extract claims with confidence scoring
-    claims = _extract_claims(position, papers, is_contradicted)
+    claims = [] if answer_failed else _extract_claims(position, papers, is_contradicted)
     logger.info(f"Synthesizer: extracted {len(claims)} claims")
 
     # Build session update
@@ -265,8 +267,9 @@ Synthesize a research position on this query using the evidence above."""
         contradictions_found=contradictions_found,
     )
 
-    # Persist turn to SQLite
-    if session_id:
+    # Persist turn to SQLite. A failed answer is not saved: the planner would
+    # tell the model the question was already answered.
+    if session_id and not answer_failed:
         try:
             save_turn(session_id, session_update)
             logger.info(f"Synthesizer: session turn saved for {session_id}")
@@ -335,6 +338,7 @@ Synthesize a research position on this query using the evidence above."""
     return {
         **state,
         "synthesized_position": position,
+        "answer_failed": answer_failed,
         "claim_confidences": claims,
         "session_update": session_update,
         "export_md": export_md,

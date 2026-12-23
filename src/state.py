@@ -109,5 +109,6 @@ class ResearchState(TypedDict):
     citation_check: dict                  # {total, grounded, ungrounded, grounded_rate}
     trace: list                           # per-node {node, ms, llm_calls, input_tokens, output_tokens}
     reliability_history: list             # mean paper reliability per critic pass
+    answer_failed: bool                   # the writer's LLM call failed; there is no answer
     support_check: list                   # verifier: per cited sentence, closest passage and verdict
     citation_stance: dict                 # verifier: {paper index: supporting/contrasting/mentioning counts}

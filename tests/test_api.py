@@ -227,3 +227,29 @@ def test_stream_without_verifier_sends_one_result(client, monkeypatch):
     api.app.dependency_overrides[api._stream_fn] = lambda: _stream_with_verifier
     text = client.post("/research/stream", json={"question": "q?"}).text
     assert text.count("event: result") == 1 and "event: checks" not in text
+
+
+def test_failed_answer_is_flagged_not_saved(monkeypatch):
+    from src.agents import synthesizer
+
+    class Down:
+        def invoke(self, msgs):
+            raise RuntimeError("quota")
+    saved = []
+    monkeypatch.setattr(synthesizer, "get_llm", lambda: Down())
+    monkeypatch.setattr(synthesizer, "save_turn", lambda *a: saved.append(a))
+    monkeypatch.setattr(synthesizer, "log_verdict", lambda **k: None)
+    out = synthesizer.synthesizer_node({"original_query": "q", "session_id": "s", "critic_verdict": "PASS"})
+    assert out["answer_failed"] and not saved
+    assert api.result_json(out)["answer_failed"] is True
+
+
+def test_retries_counts_repeated_searches():
+    trace = [{"node": n} for n in ("retriever", "critic", "retry_retriever", "critic")]
+    assert api.result_json({"retry_count": 2, "trace": trace})["retries"] == 1
+
+
+def test_counter_evidence_keeps_its_source_link():
+    p = Paper(title="T", abstract="", year=2020, citation_count=0, paper_id="abc", source="semantic_scholar+counter")
+    j = api._paper(p, {})
+    assert j["source"] == "semantic_scholar" and "semantic_scholar" in j["links"]

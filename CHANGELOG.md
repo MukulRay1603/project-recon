@@ -22,6 +22,7 @@
 - Support check sees the paper's title, abstract and two closest passages instead of one passage; the writer is told to state numbers only when the abstract gives them; invisible characters and gpt-oss citation marks no longer break citation matching.
 - LLM calls made in worker threads are counted in the per-step trace again.
 - Live on GitHub Pages with the API on Render's free plan. Web search uses Tavily first when `TAVILY_API_KEY` is set, because DuckDuckGo timed out from the hosted server; failed PDF downloads are logged with the host and reason.
+- Audit fixes (22 December 2026): `pypdf` was missing from `requirements.txt`, so the hosted server read no PDFs; a test now compares imports with the list and CI imports every runtime package in the image. A failed writer call is shown as NO ANSWER and is not saved to the session. The page no longer mixes the saved example with a live run, says when checks did not finish, keeps the reader's scroll position, and announces results to screen readers. "Extra searches" counts searches actually repeated. PDF reading has a time budget, a total download deadline and at most two PDFs in memory. The writer sees up to 1,200 characters of each abstract (was 300). All untrusted text in prompts is fenced. Copies of a paper with the same title are merged.
 - Saved example run bundled with the page, and a GitHub Pages workflow so the page loads at once while the free server wakes.
 
 ### December 2026 audit (see docs/AUDIT_2026-12.md)

@@ -150,7 +150,7 @@ def build_graph() -> StateGraph:
                                                ↓ PASS/FORCED_PASS
                                            synthesizer → END
                                                ↓ STALE/CONTRADICTED/INSUFFICIENT
-                                       retry_retriever → critic (loop, max 2x)
+                                       retry_retriever → critic (one extra search)
     """
     graph = StateGraph(ResearchState)
 
@@ -220,6 +220,7 @@ def _initial_state(query: str, session_id: str, decay_config: str) -> ResearchSt
         "citation_check": {},
         "trace": [],
         "reliability_history": [],
+        "answer_failed": False,
         "support_check": [],
         "citation_stance": {},
     }

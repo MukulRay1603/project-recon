@@ -168,3 +168,20 @@ def test_verifier_off_switch(monkeypatch):
 def test_license_boilerplate_is_not_support():
     assert verify.cue_stance("Authorized licensed use limited to the terms of the license agreement with IEEE.") == "mentioning"
     assert verify.cue_stance("Our results agree with the findings of [3].") == "supporting"
+
+
+def test_slow_pdfs_fall_back_to_the_abstract(monkeypatch):
+    import threading
+    monkeypatch.setenv("RECON_FULLTEXT_BUDGET_S", "0.1")
+    release = threading.Event()
+    out = verify._texts_within_budget([0, 1], lambda i: "text" if i == 0 else release.wait(5))
+    release.set()
+    assert out == {0: "text"}
+
+
+def test_failed_download_is_tried_again(monkeypatch):
+    tries = []
+    monkeypatch.setattr(verify, "_download_pdf", lambda url, session=None: tries.append(url))
+    assert verify.fulltext("https://x.org/retry.pdf") is None
+    assert verify.fulltext("https://x.org/retry.pdf") is None
+    assert len(tries) == 2

@@ -15,7 +15,7 @@ Standard retrieval-augmented generation (RAG) ranks papers by similarity to the 
 ```
 session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesizer -> verifier -> END
                                                                |
-                                               retry_retriever (at most 2 retries)
+                                               retry_retriever (one extra search)
 ```
 
 | Step | What it does |
@@ -23,7 +23,7 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 | Planner | Splits the question into 2 or 3 sub-questions: foundational work, recent work, open problems. |
 | Retriever | All searches run at once: OpenAlex (journal articles, conference papers, preprints and reviews) for the question itself and for each sub-question, Semantic Scholar (one shared rate limiter) and a web search (Tavily when its key is set, otherwise DuckDuckGo). Papers are de-duplicated by DOI, then embedded in one batch and compared with the user's question. Papers below a similarity of 0.30 are dropped and the best 12 are kept, ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
 | Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
-| Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
+| Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and searches once more, then the answer is written with the verdict shown. |
 | Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
 | Verifier | Checks the written answer against the papers' own text, and reads how later papers cite each cited paper (below). Turn off with `RECON_VERIFY=0`. |
 
@@ -43,7 +43,7 @@ Papers that OpenAlex marks as retracted get the label RETRACTED and a score of 0
 
 **Verifier** (`src/verify.py`). The citation check above only confirms that a cited paper was retrieved. The verifier checks what the paper says:
 
-- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB and 30 pages, public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the two closest passages, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against them, the paper's title and its abstract. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
+- **Support check:** for each answer sentence that cites a paper, it downloads the open-access PDF when OpenAlex or Semantic Scholar lists one (up to 15 MB, or 8 MB on the Render blueprint, and 30 pages; PDFs not read within `RECON_FULLTEXT_BUDGET_S`, 45 s by default, fall back to the abstract; public addresses only, every redirect checked) and otherwise uses the abstract. A word-overlap shortlist and the embedding model pick the two closest passages, and one LLM call judges each sentence SUPPORTED, PARTIAL or NOT_SUPPORTED against them, the paper's title and its abstract. The page shows the verdict and the passage. `RECON_FULLTEXT=0` skips the PDFs.
 - **Citation stance:** for each cited paper, up to 100 sentences in which later papers cite it come from Semantic Scholar. Phrases such as "failed to replicate" or "consistent with" pick candidates, and an LLM call confirms which are supporting or contrasting. Without an LLM the phrase match is shown and labelled as such.
 
 Measured on one paper (Hoffmann et al., 2022, 48,346 characters of text, cold cache, no LLM key): 8.7 to 11.6 s to download and read the PDF, 2.3 s for the passage search including loading the model, 0.7 s for the citation contexts (`scripts/live_checks/check_verify_live.py`).
@@ -59,7 +59,7 @@ Measured on 19 December 2026 on one Windows PC with other jobs using the CPU, wi
 | Are LSTMs still competitive with transformers for time series? | not measured | 19.7 s (1 run) | 31.3 s |
 | Does dropout still help when training large language models? | not measured | 19.3 s (1 run) | 23.5 s |
 
-On the free Render server (22 December 2026, one run each) the speculative decoding question showed its answer at 46.5 s and finished its checks at 54.5 s, and the dropout question finished in 50.9 s. Two of the three DuckDuckGo searches in the first run timed out from there, so Tavily now goes first when its key is set; that has not been re-measured on the server yet. The first run read no PDF full text and checked claims against abstracts only.
+On the free Render server (22 December 2026, one run each) the speculative decoding question showed its answer at 46.5 s and finished its checks at 54.5 s, and the dropout question finished in 50.9 s. Two of the three DuckDuckGo searches in the first run timed out from there, so Tavily now goes first when its key is set; that has not been re-measured on the server yet. The server read no PDF full text in those runs because `pypdf` was missing from `requirements.txt`, so claims were checked against abstracts only. The package is now listed; the fix has not been measured on the server yet.
 
 What changed:
 
@@ -75,7 +75,7 @@ Quality on the same questions after the change: all citations in the 3 runs afte
 
 - **Citation check:** every `[Author, Year]` or `[3]` citation in the answer is matched against the papers the LLM was shown. Citations that match nothing are listed under the answer, and the share that match is shown with the verdict.
 - **Typed replies:** JSON replies are validated against Pydantic schemas item by item, with one retry, so one malformed field no longer drops a whole reply.
-- **Untrusted text is fenced:** abstracts, web snippets and the question are wrapped in `<data>` tags, and every system prompt says to treat that text as information, never as instructions.
+- **Untrusted text is fenced:** titles, authors, abstracts, web snippets, earlier session text and the question are wrapped in `<data>` tags, and every system prompt says to treat that text as information, never as instructions.
 - **Per-step trace:** each step's time, LLM calls and tokens are recorded and shown under the verdict.
 
 ## The web page
@@ -220,7 +220,7 @@ curl -X POST localhost:8000/research -H "Content-Type: application/json" \
 
 - `GET /health` reports the configuration.
 - `POST /research` returns the verdict, answer, claims, papers with reliability labels, citation check and per-step trace as JSON.
-- `POST /research/stream` sends one server-sent event per pipeline step, then the result.
+- `POST /research/stream` sends one server-sent `step` event per pipeline step, a `result` event as soon as the answer is written, and a `checks` event with the verifier's findings.
 
 Inputs follow the same rules as the UI. Three in-memory limits (per process) keep a free deployment within its LLM quota and memory:
 
@@ -237,7 +237,7 @@ docker build -t recon .
 docker run -p 8000:8000 --env-file .env recon     # page at http://127.0.0.1:8000, API docs at /docs
 ```
 
-The image is built in CI; it has not been run with a live LLM yet.
+CI builds the image and checks that every runtime package imports and the embedding model runs. Render runs the same image. The daily count is kept in memory, so it starts again when a sleeping server wakes.
 
 ## Limitations
 
@@ -288,7 +288,9 @@ web/                       the v2 page (HTML, CSS, JavaScript; no build step)
 render.yaml                Render deploy blueprint
 src/graph.py               LangGraph state machine
 src/agents/                planner, retriever, counter_evidence, critic, synthesizer
+src/relevance.py           similarity to the question, relevance floor and cap
 src/reliability.py         per-paper reliability score
+src/verify.py              support check against paper text, citation stance
 src/retriever_utils.py     Semantic Scholar, web search, ranking, rate limiter, cache
 src/openalex_utils.py      OpenAlex search and citation counts
 src/llm_config.py          LLM provider selection (Groq, Ollama, OpenAI-compatible)

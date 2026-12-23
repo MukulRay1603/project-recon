@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 from src.retriever_utils import hybrid_score
 
@@ -40,12 +41,36 @@ def paper_text(p) -> str:
     return f"{p.title or ''}. {(p.abstract or '')[:1200]}".strip()
 
 
+def _title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+
+def merge_same_title(papers: list) -> list:
+    """One entry per title: a preprint and its published version have
+    different DOIs. The most cited copy stays and takes a PDF link or
+    abstract it lacks from the other."""
+    best: dict[str, object] = {}
+    for p in papers:
+        key = _title_key(p.title) or f"id:{p.paper_id}"
+        kept = best.get(key)
+        if kept is None:
+            best[key] = p
+            continue
+        keep, drop = (p, kept) if (p.citation_count or 0) > (kept.citation_count or 0) else (kept, p)
+        keep.pdf_url = keep.pdf_url or drop.pdf_url
+        keep.abstract = keep.abstract or drop.abstract
+        keep.is_retracted = keep.is_retracted or drop.is_retracted
+        best[key] = keep
+    return list(best.values())
+
+
 def rank(papers: list, question: str, decay_config: str = "linear",
          limit: int | None = None, floor: float | None = None) -> list:
     """Score `papers` against `question`, set `relevance` and `hybrid_score`
     on each, and return the kept papers, best first."""
     if not papers:
         return []
+    papers = merge_same_title(papers)
     limit = MAX_PAPERS if limit is None else limit
     floor = RELEVANCE_FLOOR if floor is None else floor
     from src.embeddings import cosine_to_query, get_embedder

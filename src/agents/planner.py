@@ -59,7 +59,7 @@ def planner_node(state: ResearchState) -> ResearchState:
     # Build context block for the LLM
     context_block = ""
     if session_ctx.prior_queries:
-        prior = "\n".join(f"- {q}" for q in session_ctx.prior_queries[-3:])
+        prior = "\n".join(f"- {data(q, 500)}" for q in session_ctx.prior_queries[-3:])
         context_block = f"\n\nAlready answered in this session:\n{prior}\nDo not repeat these."
 
     user_prompt = f"Research query: {data(query, 1000)}{context_block}"

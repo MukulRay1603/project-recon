@@ -27,6 +27,11 @@ jobs:
         run: python -m pytest -q tests
       - name: Dependency audit (known CVEs)
         run: pip-audit -r requirements-dev.txt
+      # Reported, not blocking: an advisory in a transitive package with no
+      # fixed release would otherwise stop every change.
+      - name: Dependency audit of the server packages (report)
+        continue-on-error: true
+        run: pip-audit -r requirements.txt
 
   secrets:
     runs-on: ubuntu-latest
@@ -47,4 +52,4 @@ jobs:
       - name: Build image
         run: docker build -t recon .
       - name: Smoke test (imports, no keys)
-        run: docker run --rm recon python -c "import api; print('ok')"
+        run: docker run --rm recon python -c "import api, pypdf, tavily, ddgs, src.graph, src.verify; from src.embeddings import get_embedder; print(get_embedder().encode(['ok']).shape)"

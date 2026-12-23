@@ -25,6 +25,8 @@ import logging
 import os
 import re
 import socket
+import threading
+import time
 from src.tracing import Pool as ThreadPoolExecutor
 from typing import Optional
 from urllib.parse import urljoin, urlparse
@@ -112,10 +114,17 @@ def _public_host(host: str) -> bool:
     return bool(infos)
 
 
+# PDFs are large next to a 512 MB server, so at most two are held in memory
+# at once in the whole process, including ones left over from a finished run.
+_PDF_SLOTS = threading.BoundedSemaphore(2)
+PDF_TOTAL_TIMEOUT = 25  # seconds for a whole download; PDF_TIMEOUT is per read
+
+
 def _download_pdf(url: str, session=None) -> Optional[bytes]:
     import requests
 
     http = session or requests
+    deadline = time.monotonic() + PDF_TOTAL_TIMEOUT
     for _ in range(4):  # the URL itself plus up to three redirects, each checked
         u = urlparse(url)
         if u.scheme not in ("http", "https") or not u.hostname or not _public_host(u.hostname):
@@ -135,14 +144,15 @@ def _download_pdf(url: str, session=None) -> Optional[bytes]:
             logger.warning(f"PDF host {u.hostname} answered {resp.status_code}")
             resp.close()
             return None
-        if int(resp.headers.get("Content-Length") or 0) > MAX_PDF_BYTES:
+        size = str(resp.headers.get("Content-Length") or "0")
+        if size.isdigit() and int(size) > MAX_PDF_BYTES:
             resp.close()
             return None
         buf = io.BytesIO()
         try:
             for chunk in resp.iter_content(65536):
                 buf.write(chunk)
-                if buf.tell() > MAX_PDF_BYTES:
+                if buf.tell() > MAX_PDF_BYTES or time.monotonic() > deadline:
                     return None
         except requests.exceptions.RequestException:
             return None
@@ -182,16 +192,21 @@ def fulltext(pdf_url: str, session=None) -> Optional[str]:
     cached = _cache_get(key)
     if cached is not None:
         return cached[0] or None
-    blob = _download_pdf(pdf_url, session=session)
     text = ""
-    if blob:
+    with _PDF_SLOTS:
+        blob = _download_pdf(pdf_url, session=session)
+        if not blob:
+            return None  # not cached: the host may answer next time
         try:
             text = _pdf_text(blob)
+        except ImportError:
+            logger.error("pypdf is not installed, so no PDF can be read")
+            return None
         except Exception as e:  # noqa: BLE001 - malformed PDFs are common
-            logger.info(f"PDF could not be read: {e}")
+            logger.warning(f"PDF could not be read: {type(e).__name__}")
     text = re.sub(r"-\n(?=[a-z])", "", text)        # rejoin hyphenated words
     text = re.sub(r"\s+", " ", text).strip()[:400_000]
-    _cache_set(key, [text])  # cache failures too, as "", so a bad link costs one try
+    _cache_set(key, [text])  # an unreadable PDF is cached as "", so it costs one try
     return text or None
 
 
@@ -305,6 +320,31 @@ def judge_support(pairs: list[tuple[str, str]], invoke=None) -> list[Optional[di
     return [by_index.get(i) for i in range(1, len(pairs) + 1)]
 
 
+def _texts_within_budget(wanted: list[int], read) -> dict[int, Optional[str]]:
+    """Full texts read within RECON_FULLTEXT_BUDGET_S seconds (default 45).
+    A small free server parses PDFs slowly; papers that are not ready in time
+    are checked against their abstract instead of holding up the checks."""
+    from concurrent.futures import wait
+
+    try:
+        budget = float(os.environ.get("RECON_FULLTEXT_BUDGET_S", "45"))
+    except ValueError:
+        budget = 45.0
+    pool = ThreadPoolExecutor(max_workers=4)
+    jobs = {pool.submit(read, i): i for i in wanted}
+    done, late = wait(jobs, timeout=budget)
+    pool.shutdown(wait=False, cancel_futures=True)
+    if late:
+        logger.warning(f"Full text: {len(late)} of {len(jobs)} papers not ready after {budget:.0f} s")
+    out = {}
+    for job in done:
+        try:
+            out[jobs[job]] = job.result()
+        except Exception as e:  # noqa: BLE001 - one bad paper must not stop the check
+            logger.warning(f"Full text failed: {type(e).__name__}")
+    return out
+
+
 def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=None) -> list[dict]:
     """One entry per (cited sentence, cited paper): the closest passage and,
     when the LLM answered, whether it supports the sentence."""
@@ -312,8 +352,7 @@ def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=
     sents = cited_sentences(answer, links)
     wanted = sorted({i for _, idx in sents for i in idx if 0 <= i < len(shown)})
     text_for = text_for or (lambda p: fulltext(getattr(p, "pdf_url", "")))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        texts = dict(zip(wanted, pool.map(lambda i: text_for(shown[i]), wanted)))
+    texts = _texts_within_budget(wanted, lambda i: text_for(shown[i]))
 
     rows, items = [], []
     for sent, idx in sents:
@@ -338,7 +377,7 @@ def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=
         parts = [f"Title: {paper.title}"] if paper.title else []
         if r["source"] == "abstract":
             return "\n".join(parts + [f"Abstract: {abstract or passage}"])
-        parts += ([f"Abstract: {abstract[:700]}"] if abstract else []) + [f"Excerpt: {passage}"]
+        parts += ([f"Abstract: {abstract[:1200]}"] if abstract else []) + [f"Excerpt: {passage}"]
         parts += [f"Excerpt: {e}" for e in extra]
         return "\n".join(parts)
 

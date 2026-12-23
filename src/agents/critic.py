@@ -44,7 +44,8 @@ REWRITE_SYSTEM = """You are rewriting research sub-questions to improve search r
 Given the original sub-questions and a rewrite strategy, output ONLY a JSON array of 2 new questions.
 Make questions shorter and more keyword-focused for academic search.
 Format: ["question 1", "question 2"]
-No preamble."""
+No preamble.
+""" + DATA_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +177,7 @@ def _rewrite_questions(sub_questions: list[str], strategy: str) -> list[str]:
     }
 
     instruction = strategy_instructions.get(strategy, strategy_instructions["broaden"])
-    questions_text = "\n".join(f"{i+1}. {q}" for i, q in enumerate(sub_questions[:2]))
+    questions_text = "\n".join(f"{i+1}. {data(q, 300)}" for i, q in enumerate(sub_questions[:2]))
 
     prompt = f"""Strategy: {instruction}
 

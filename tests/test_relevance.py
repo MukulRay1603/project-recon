@@ -52,3 +52,11 @@ def test_narrow_question_keeps_the_closest_few(monkeypatch):
 
 def test_empty():
     assert relevance.rank([], "q") == []
+
+
+def test_preprint_and_published_copy_are_merged():
+    a = Paper(title="A Study of X", abstract="", year=2024, citation_count=50, paper_id="a", doi="10.1/a")
+    b = Paper(title="A study of X.", abstract="text", year=2024, citation_count=3, paper_id="b", doi="10.2/b", pdf_url="https://x/p")
+    out = relevance.merge_same_title([b, a, _p(1, 0.4)])
+    assert len(out) == 2
+    assert out[0].paper_id == "a" and out[0].pdf_url == "https://x/p" and out[0].abstract == "text"
