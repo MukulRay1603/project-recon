@@ -739,7 +739,7 @@
     const btn = $("demo");
     btn.disabled = true;
     try {
-      const r = await fetch("static/example.json", { cache: "force-cache" });
+      const r = await fetch("static/example.json");
       if (!r.ok) throw new Error(String(r.status));
       const ex = await r.json();
       if (go.disabled) return;  // a live run started meanwhile
