@@ -84,7 +84,7 @@ Quality on the same questions after the change: all citations in the 3 runs afte
 
 ## The web page
 
-- **Saved example:** "See a finished example" shows a real result recorded on 19 December 2026 (`web/example.json`) at once, without the server. Useful while a sleeping free server wakes up.
+- **Saved example:** "See a finished example" shows a real result recorded on 23 December 2026 (`web/example.json`) at once, without the server. Useful while a sleeping free server wakes up.
 - **Progress:** six stages (plan, search, counter-evidence, critique, write, verify) fill in as the pipeline streams them. The answer appears when it is written; "Checking cited claims against the paper text" shows until the checks arrive.
 - **Verdict:** the critic's verdict, how many citations match a retrieved paper, extra searches and run time.
 - **Evidence by year:** every paper and counter-evidence paper on one timeline, coloured by its reliability label and sized by citations, so old or contested evidence is visible at a glance.

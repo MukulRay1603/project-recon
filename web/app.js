@@ -511,7 +511,7 @@
       .flatMap((l) => l.replace(/([.!?])\s+(?=[A-Z])/g, "$1\u0000").split("\u0000"));
     const hit = (s) => [...s.matchAll(/\[([^\[\]]{1,120})\]/g)].some((m) =>
       citeTarget(m[1]) === target || keys.some((k) => m[1].includes(k) && !/^\d+$/.test(k)));
-    return sentences.filter(hit).slice(0, 4).map((s) => inline(s.replace(/^[-*•#\s]+/, "")));
+    return sentences.filter(hit).slice(0, 4).map((s) => inline(s.replace(/^\s*(?:[-•#]+|\*(?!\*))?\s*/, "")));
   }
 
   function reference(p) {
