@@ -87,8 +87,20 @@
     const bad = body.split(/;\s*/).some((c) => CITE.bad.has(c.trim()));
     if (bad) return `<span class="cite bad" title="Does not match any retrieved paper">[${body}]</span>`;
     const target = citeTarget(body);
-    if (target) return `<button type="button" class="cite" data-target="${esc(target)}" title="Open the cited source">[${body}]</button>`;
+    if (target) return `<button type="button" class="cite" data-target="${esc(target)}" data-cite="${body}" title="Open the cited source">[${citeName(body)}]</button>`;
     return `<span class="cite">[${body}]</span>`;
+  }
+  // "[2, 4]" says nothing to a reader, so number citations are shown as authors and year.
+  function citeName(body) {
+    if (!/^\d{1,2}(\s*,\s*\d{1,2})*$/.test(body)) return body;
+    const names = body.match(/\d{1,2}/g).map((n) => {
+      const t = CITE.links[n], p = t && t[0] === "P" ? SOURCES[Number(t.slice(1)) - 1] : null;
+      const a = p && p.kind === "paper" ? p.authors || [] : [];
+      if (!a.length) return null;
+      const last = (x) => String(x).trim().split(/\s+/).pop();
+      return esc(`${a.length === 2 ? `${last(a[0])} & ${last(a[1])}` : last(a[0]) + (a.length > 2 ? " et al." : "")}, ${yr(p.year)}`);
+    });
+    return names.every(Boolean) ? names.join("; ") : body;
   }
   // Papers (0-based) a citation's text points to; "[Guo et al., 2024; Shen et al., 2020]" names two.
   function citedPapers(body) {
@@ -115,7 +127,7 @@
       const part = range.cloneContents();
       part.querySelectorAll(".cite").forEach((c) => c.remove());
       const before = plain(part.textContent);
-      const papers = citedPapers(btn.textContent.replace(/^\[|\]$/g, ""));
+      const papers = citedPapers(btn.dataset.cite);
       let at = -1, hits = [];
       for (const r of rows) {
         if (!papers.has(r.paper)) continue;

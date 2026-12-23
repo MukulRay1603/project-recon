@@ -167,19 +167,20 @@ def take_budget() -> None:
 
 
 def client_key(request: Request) -> str:
-    """Client address. Behind one reverse proxy set RECON_TRUST_PROXY=1: the
-    last X-Forwarded-For entry is the address the proxy itself saw. Earlier
-    entries come from the client and could be forged to dodge the limit.
+    """Client address. RECON_TRUST_PROXY is the number of reverse proxies in
+    front of the server: each appends the address it saw to X-Forwarded-For,
+    so with N proxies the client is the Nth entry from the end. Entries before
+    that come from the client and could be forged to dodge the limit.
     When the host sets a header with the client address itself (for example
     True-Client-IP behind a CDN), name it in RECON_CLIENT_IP_HEADER; only do
     this when the host overwrites that header, or clients could forge it."""
     header = os.getenv("RECON_CLIENT_IP_HEADER", "").strip().lower()
     if header and request.headers.get(header):
         return request.headers[header].split(",")[0].strip()
-    if os.getenv("RECON_TRUST_PROXY") == "1":
-        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
-        if forwarded:
-            return forwarded
+    hops = os.getenv("RECON_TRUST_PROXY", "0").strip()
+    entries = [a.strip() for a in request.headers.get("x-forwarded-for", "").split(",") if a.strip()]
+    if entries and hops.isdigit() and int(hops) > 0:
+        return entries[-min(int(hops), len(entries))]
     return request.client.host if request.client else "unknown"
 
 

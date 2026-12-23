@@ -17,8 +17,9 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
+      # Render forwards "visitor, CDN, internal proxy": the visitor is third from the end.
       - key: RECON_TRUST_PROXY
-        value: "1"
+        value: "3"
       - key: RECON_DAILY_LIMIT
         value: "100"
       - key: RECON_MAX_CONCURRENT

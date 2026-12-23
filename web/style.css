@@ -186,9 +186,9 @@ textarea::placeholder { color: var(--slate); opacity: .7; }
   padding: 3px 6px; margin: 0 1px; white-space: nowrap; vertical-align: .18em; transition: background .15s, color .15s, transform .12s var(--ease); }
 button.cite:hover { background: var(--accent); color: var(--accent-ink); transform: translateY(-1px); }
 .cite.bad { background: var(--super-soft); color: var(--super); text-decoration: line-through; text-decoration-thickness: 1px; cursor: help; }
-.run { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 12px; }
-.run summary { cursor: pointer; font-size: .82rem; font-weight: 500; color: var(--slate); list-style: none; }
-.run summary::before { content: "+"; display: inline-block; width: 14px; font-weight: 600; }
+details.run { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 12px; }
+details.run summary { cursor: pointer; font-size: .82rem; font-weight: 500; color: var(--slate); list-style: none; }
+details.run summary::before { content: "+"; display: inline-block; width: 14px; font-weight: 600; }
 .run[open] summary::before { content: "\2212"; }
 .trace { width: 100%; border-collapse: collapse; font-size: .8rem; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .trace td, .trace th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); }

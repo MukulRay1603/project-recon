@@ -10,6 +10,10 @@ Standard retrieval-augmented generation (RAG) ranks papers by similarity to the 
 - **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
 - **Version 1:** the original Gradio app and earlier work branches are archived in a private repository.
 
+![A question typed into RECON, the pipeline steps, the cited answer with each citation marked as backed or not, and a cited paper opened next to its checks](docs/demo.gif)
+
+*A real local run, recorded on 23 December 2026. Only the waiting is sped up, and the recording says where ([video](docs/demo.mp4)).*
+
 ## How it works
 
 ```
@@ -59,7 +63,7 @@ Measured on 19 December 2026 on one Windows PC with other jobs using the CPU, wi
 | Are LSTMs still competitive with transformers for time series? | not measured | 19.7 s (1 run) | 31.3 s |
 | Does dropout still help when training large language models? | not measured | 19.3 s (1 run) | 23.5 s |
 
-On the free Render server (22 December 2026, one run each) the speculative decoding question showed its answer at 46.5 s and finished its checks at 54.5 s, and the dropout question finished in 50.9 s. Two of the three DuckDuckGo searches in the first run timed out from there, so Tavily now goes first when its key is set; that has not been re-measured on the server yet. The server read no PDF full text in those runs because `pypdf` was missing from `requirements.txt`, so claims were checked against abstracts only. The package is now listed; the fix has not been measured on the server yet.
+On the free Render server (0.1 CPU; 23 December 2026, one run each) the speculative decoding question showed its answer at 38.9 s and 42.8 s in two runs. Reading the papers' PDFs is slow there: with the 45 s budget the checks finished at 101.7 s with full text for all 10 checked claims; with the 25 s budget now set for Render they finished at 88.5 s with full text for 6 of 11. The other claims were checked against abstracts.
 
 What changed:
 
@@ -231,7 +235,7 @@ Inputs follow the same rules as the UI. Four in-memory limits (per process) keep
 | Whole server | 100 questions a day (UTC) | `RECON_DAILY_LIMIT` | 429 until 00:00 UTC |
 | Running at once | 2 | `RECON_MAX_CONCURRENT` | 503 with `Retry-After: 60` |
 
-Rejected input and busy replies do not count toward the daily limit or the per-client limit. `/health` reports `daily_remaining`. Behind a reverse proxy, set `RECON_TRUST_PROXY=1` so the per-client limit uses the forwarded client address. If the host puts a CDN in front and sets its own client-address header (for example `True-Client-IP`), set `RECON_CLIENT_IP_HEADER` to that header instead; only do this when the host overwrites the header, or clients could forge it. The session log keeps the newest `RECON_MAX_LOG_ROWS` rows per table (default 5,000).
+Rejected input and busy replies do not count toward the daily limit or the per-client limit. `/health` reports `daily_remaining`. Behind a reverse proxy, set `RECON_TRUST_PROXY` to the number of proxies (1 for a single one, 3 on Render) so the per-client limit uses the visitor's address and not a proxy's. If the host puts a CDN in front and sets its own client-address header (for example `True-Client-IP`), set `RECON_CLIENT_IP_HEADER` to that header instead; only do this when the host overwrites the header, or clients could forge it. The session log keeps the newest `RECON_MAX_LOG_ROWS` rows per table (default 5,000).
 
 ```bash
 docker build -t recon .
@@ -273,7 +277,8 @@ Free options checked in December 2026:
 | Host | Free allowance | Notes |
 |---|---|---|
 | [Render](https://render.com/docs/free) (recommended) | 750 instance hours a month, sleeps after 15 minutes idle, wakes in about a minute | `render.yaml` in this repo: New > Blueprint, then paste `GROQ_API_KEY` when asked. Render may ask for a card to verify the account. |
-| [Koyeb](https://www.koyeb.com/docs/reference/instances) | One free service with 512 MB RAM and 0.1 vCPU | Deploy the Dockerfile from GitHub; set `GROQ_API_KEY` as a secret and `RECON_TRUST_PROXY=1`. |
+| [Google Cloud Run](https://cloud.google.com/run/pricing) | 180,000 vCPU-seconds and 360,000 GiB-seconds a month | A faster CPU than Render's free plan, but billing is tied to a Google Cloud billing account. Not tested with this repo. |
+| Koyeb | Its [pricing page](https://www.koyeb.com/pricing) listed no free web service on 23 December 2026 | |
 | Hugging Face Spaces | Creating a Gradio or Docker Space on CPU now requires a paid plan ([docs](https://huggingface.co/docs/hub/en/spaces-overview)) | The old v1 Space is no longer the recommended home. |
 
 **Fast first visit.** A free server sleeps when idle, and the page it serves waits for it to wake. `.github/workflows/pages.yml` publishes the page to GitHub Pages instead, which loads at once: set the repository variable `RECON_API_URL` to the server's address (for example `https://recon.onrender.com`), turn on Pages with "GitHub Actions" as the source, and keep `RECON_CORS_ORIGINS` (set in `render.yaml`) pointing at the Pages address. Opening the page calls `/health`, which wakes the server, and the saved example can be read meanwhile. The workflow is skipped while `RECON_API_URL` is unset.

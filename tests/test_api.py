@@ -278,3 +278,16 @@ def test_planner_flags_off_topic_questions(monkeypatch):
     out = planner.planner_node({"original_query": "How do I cook rice?"})
     assert out["off_topic"] and len(out["sub_questions"]) == 2
     assert api.result_json(out)["off_topic"] is True
+
+
+def test_client_is_counted_from_the_end_of_the_proxy_chain(monkeypatch):
+    from types import SimpleNamespace
+
+    def key(chain):
+        return api.client_key(SimpleNamespace(headers={"x-forwarded-for": chain}, client=SimpleNamespace(host="10.0.0.1")))
+    monkeypatch.delenv("RECON_CLIENT_IP_HEADER", raising=False)
+    monkeypatch.setenv("RECON_TRUST_PROXY", "3")
+    assert key("203.0.113.7, 172.71.0.1, 10.28.0.1") == "203.0.113.7"
+    assert key("1.2.3.4, 203.0.113.7, 172.71.0.1, 10.28.0.1") == "203.0.113.7"  # a forged first entry is ignored
+    monkeypatch.setenv("RECON_TRUST_PROXY", "0")
+    assert key("1.2.3.4") == "10.0.0.1"
