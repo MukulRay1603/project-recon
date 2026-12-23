@@ -21,6 +21,7 @@
 - Speed and relevance: papers are ranked against the user's question in one embedding batch, with a similarity floor (`RECON_RELEVANCE_FLOOR`, 0.30) and a cap (`RECON_MAX_PAPERS`, 12); OpenAlex no longer adds a most-cited list (it returned famous papers on any topic) and searches conference papers and preprints too; the question itself is searched; keyword queries drop function words. All searches run at once, citation counts come from one batched OpenAlex request, contradiction checks run concurrently, gpt-oss reasoning effort defaults to low (`RECON_REASONING_EFFORT`), the stream sends the answer before the checks, and `/health` warms the embedding model. Measured on one question: answer at 76.2 s before, 18.7 to 26.2 s after (README, Speed).
 - Support check sees the paper's title, abstract and two closest passages instead of one passage; the writer is told to state numbers only when the abstract gives them; invisible characters and gpt-oss citation marks no longer break citation matching.
 - LLM calls made in worker threads are counted in the per-step trace again.
+- Live on GitHub Pages with the API on Render's free plan. Web search uses Tavily first when `TAVILY_API_KEY` is set, because DuckDuckGo timed out from the hosted server; failed PDF downloads are logged with the host and reason.
 - Saved example run bundled with the page, and a GitHub Pages workflow so the page loads at once while the free server wakes.
 
 ### December 2026 audit (see docs/AUDIT_2026-12.md)

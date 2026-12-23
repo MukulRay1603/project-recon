@@ -125,13 +125,14 @@ def _download_pdf(url: str, session=None) -> Optional[bytes]:
             resp = http.get(url, timeout=PDF_TIMEOUT, stream=True, allow_redirects=False,
                             headers={"User-Agent": "RECON research assistant (open-access PDF reader)"})
         except requests.exceptions.RequestException as e:
-            logger.info(f"PDF download failed: {e}")
+            logger.warning(f"PDF download failed from {u.hostname}: {type(e).__name__}")
             return None
         if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
             url = urljoin(url, resp.headers["Location"])
             resp.close()
             continue
         if resp.status_code != 200:
+            logger.warning(f"PDF host {u.hostname} answered {resp.status_code}")
             resp.close()
             return None
         if int(resp.headers.get("Content-Length") or 0) > MAX_PDF_BYTES:
@@ -148,7 +149,10 @@ def _download_pdf(url: str, session=None) -> Optional[bytes]:
         finally:
             resp.close()
         body = buf.getvalue()
-        return body if body.startswith(b"%PDF") else None
+        if not body.startswith(b"%PDF"):
+            logger.warning(f"PDF link on {u.hostname} did not return a PDF")
+            return None
+        return body
     return None
 
 

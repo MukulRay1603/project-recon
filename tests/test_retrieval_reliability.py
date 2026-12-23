@@ -187,3 +187,17 @@ def test_retriever_dedups_same_doi_across_sources(monkeypatch):
          "paper_id": "openalex:10.9/same", "doi": "10.9/same"}])
     out = retriever.retriever_node({"sub_questions": ["q one"]})
     assert [p.paper_id for p in out["retrieved_papers"]] == ["s2-x"]
+
+
+def test_web_search_uses_tavily_first_only_with_a_key(monkeypatch):
+    calls = []
+    hit = [WebResult(url="https://x", snippet="s", title="t")]
+    monkeypatch.setattr(ru, "_ddg_search", lambda q, n: calls.append("ddg") or hit)
+    monkeypatch.setattr(ru, "_tavily_search", lambda q, n: calls.append("tavily") or hit)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    ru.search_web("q", use_cache=False)
+    monkeypatch.setenv("TAVILY_API_KEY", "dummy")
+    ru.search_web("q", use_cache=False)
+    assert calls == ["ddg", "tavily"]
+    monkeypatch.setattr(ru, "_tavily_search", lambda q, n: calls.append("tavily") or [])
+    assert ru.search_web("q", use_cache=False) == hit and calls[-2:] == ["tavily", "ddg"]

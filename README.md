@@ -6,7 +6,7 @@ RECON answers research questions about machine learning from published papers, a
 
 Standard retrieval-augmented generation (RAG) ranks papers by similarity to the question. A highly cited 2019 paper can rank first even when a 2023 paper has replaced its main result. RECON adds a critic step that scores each paper's reliability, flags evidence that looks stale or contradicted, and sends the search back with rewritten queries before answering.
 
-- **Live demo:** not deployed yet (see [Deployment](#deployment))
+- **Live demo:** <https://mukulray1603.github.io/project-recon/>. The page and its saved example load at once; the free server behind it sleeps when idle and can take about a minute to wake for a live question.
 - **Stack:** Python, LangGraph, FastAPI, Groq or a local Ollama model, OpenAlex, Semantic Scholar, ONNX Runtime embeddings (all-MiniLM-L6-v2), SQLite, a plain HTML/JS page
 - **Version 1:** the original Gradio app and earlier work branches are archived in a private repository.
 
@@ -21,7 +21,7 @@ session_loader -> planner -> retriever -> counter_evidence -> critic -> synthesi
 | Step | What it does |
 |---|---|
 | Planner | Splits the question into 2 or 3 sub-questions: foundational work, recent work, open problems. |
-| Retriever | All searches run at once: OpenAlex (journal articles, conference papers, preprints and reviews) for the question itself and for each sub-question, Semantic Scholar (one shared rate limiter) and a DuckDuckGo web search. Papers are de-duplicated by DOI, then embedded in one batch and compared with the user's question. Papers below a similarity of 0.30 are dropped and the best 12 are kept, ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
+| Retriever | All searches run at once: OpenAlex (journal articles, conference papers, preprints and reviews) for the question itself and for each sub-question, Semantic Scholar (one shared rate limiter) and a web search (Tavily when its key is set, otherwise DuckDuckGo). Papers are de-duplicated by DOI, then embedded in one batch and compared with the user's question. Papers below a similarity of 0.30 are dropped and the best 12 are kept, ranked by `0.5 x similarity + 0.3 x recency + 0.2 x citations`. |
 | Counter-evidence | Searches for critiques and failed replications of the claim. These papers are kept apart and used only by the contradiction check. Turn off with `RECON_COUNTER_EVIDENCE=0`. |
 | Critic | Scores each paper's reliability (below), then returns PASS, STALE, CONTRADICTED or INSUFFICIENT. Anything but PASS rewrites the queries and retries. |
 | Synthesizer | Writes a cited brief (overview, findings, debates, outlook), checks every citation against the papers it was given, extracts claims with confidence levels, and appends a per-paper trust summary. |
@@ -58,6 +58,8 @@ Measured on 19 December 2026 on one Windows PC with other jobs using the CPU, wi
 | Is speculative decoding lossless in practice? | not measured | 18.3 to 19.6 s (3 runs) | 18.3 to 30.9 s |
 | Are LSTMs still competitive with transformers for time series? | not measured | 19.7 s (1 run) | 31.3 s |
 | Does dropout still help when training large language models? | not measured | 19.3 s (1 run) | 23.5 s |
+
+On the free Render server (22 December 2026, one run each) the speculative decoding question showed its answer at 46.5 s and finished its checks at 54.5 s, and the dropout question finished in 50.9 s. Two of the three DuckDuckGo searches in the first run timed out from there, so Tavily now goes first when its key is set; that has not been re-measured on the server yet. The first run read no PDF full text and checked claims against abstracts only.
 
 What changed:
 
@@ -113,7 +115,7 @@ Pick one LLM option in `.env`:
 | Local model with Ollama | `RECON_LLM_PROVIDER=ollama`, `pip install langchain-ollama`, `ollama pull qwen3:4b` | Free, runs on your machine |
 | Any OpenAI-compatible endpoint | `RECON_LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `RECON_LLM_MODEL`, `RECON_LLM_BASE_URL`, `pip install langchain-openai` | Depends on the provider |
 
-Optional keys: `S2_API_KEY` (Semantic Scholar, faster rate limit), `OPENALEX_API_KEY` (free at openalex.org/settings/api; without it every caller on the same network shares one small daily budget, which a public deployment uses up quickly), `TAVILY_API_KEY` (web search fallback). Keys are read only from environment variables or `.env`, which git ignores. The app never shows a key, only whether one is set.
+Optional keys: `S2_API_KEY` (Semantic Scholar, faster rate limit), `OPENALEX_API_KEY` (free at openalex.org/settings/api; without it every caller on the same network shares one small daily budget, which a public deployment uses up quickly), `TAVILY_API_KEY` (web search, used before DuckDuckGo when set). Keys are read only from environment variables or `.env`, which git ignores. The app never shows a key, only whether one is set.
 
 Only the Groq path has been run end to end. The Ollama and OpenAI-compatible paths are covered by configuration tests only.
 

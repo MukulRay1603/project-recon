@@ -364,7 +364,9 @@ def search_web(
     use_cache: bool = True,
 ) -> list[WebResult]:
     """
-    Search the web via DuckDuckGo. Falls back to Tavily if DDG fails.
+    Search the web with Tavily when TAVILY_API_KEY is set, otherwise with
+    DuckDuckGo; each is the other's fallback. Tavily goes first because
+    DuckDuckGo timed out from a hosted server (about 14 s lost per question).
     Returns a list of WebResult objects.
     """
     cache_key = _cache_key(f"web_{query}_{limit}")
@@ -374,11 +376,9 @@ def search_web(
             logger.info(f"Web cache hit: {query[:50]}")
             return [WebResult(**r) for r in cached]
 
-    results = _ddg_search(query, limit)
-
+    results = _tavily_search(query, limit) if os.getenv("TAVILY_API_KEY") else []
     if not results:
-        logger.warning(f"DDG failed for '{query}', trying Tavily fallback")
-        results = _tavily_search(query, limit)
+        results = _ddg_search(query, limit)
 
     if use_cache and results:
         _cache_set(cache_key, [r.__dict__ for r in results])
