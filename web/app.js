@@ -132,7 +132,7 @@
       let at = -1, hits = [];
       for (const r of rows) {
         if (!papers.has(r.paper)) continue;
-        const s = plain(r.sentence), i = before.lastIndexOf(s.slice(0, 24));
+        const s = plain(r.match || r.sentence), i = before.lastIndexOf(s.slice(0, 24));
         const n = Math.min(s.length, before.length - i);
         // The text up to the citation must be this sentence, not just start with the same words.
         if (i < 0 || before.length - i > s.length + 4 || before.slice(i, i + n) !== s.slice(0, n)) continue;

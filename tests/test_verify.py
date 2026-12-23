@@ -206,3 +206,16 @@ def test_pdf_reading_stops_at_the_deadline(monkeypatch):
     assert clock[0] == 3  # stopped at the first check past the deadline
     assert verify.fulltext("https://x.org/late-deadline.pdf", deadline=1) is None
     assert clock[0] == 3  # nothing was read once the time was up
+
+
+def test_a_citation_used_as_a_name_stays_in_the_claim():
+    from types import SimpleNamespace as P
+    papers = [P(title="A", authors=["Jun Zhang", "Jue Wang", "Ke Chen"]), P(title="B", authors=["Heming Xia", "Tao Ge"])]
+    links = {"Zhang et al., 2024": "P1", "Xia & Ge, 2023": "P2", "1": "P1", "2": "P2"}
+    named = lambda s: verify.named_sentence(s, links, papers)  # noqa: E731
+    assert named("- Papers such as [Zhang et al., 2024] test it, whereas [2] does not.") == \
+        "Papers such as Zhang et al. test it, whereas Xia and Ge does not."
+    assert named("[1] reports a speedup [2].") == "Zhang et al. reports a speedup."
+    assert named("**Speed**: it is faster [1, 2], and lossless [Zhang et al., 2024].") == "Speed: it is faster, and lossless."
+    out = verify.cited_sentences("Papers such as [1] and [2] test it.", links, papers)
+    assert out == [("Papers such as and test it.", [0, 1], "Papers such as Zhang et al. and Xia and Ge test it.")]

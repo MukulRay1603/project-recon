@@ -75,9 +75,43 @@ def _targets(inner: str, links: dict) -> list[str]:
     return [t for t in dict.fromkeys(found) if t and t.startswith("P")]
 
 
-def cited_sentences(answer: str, links: dict) -> list[tuple[str, list[int]]]:
+# Words that need something after them: a citation there is part of the
+# sentence ("Papers such as [Li et al., 2024] report ...").
+_NEEDS_NAME = re.compile(r"(?:^|[,(]|\b(?:as|like|by|and|or|of|in|from|with|to|than|while|whereas|both|work|papers?|studies|study))\s*$", re.I)
+
+
+def _short_name(paper) -> str:
+    last = [str(a).split()[-1] for a in getattr(paper, "authors", None) or [] if str(a).strip()]
+    if not last:
+        return getattr(paper, "title", "") or ""
+    return f"{last[0]} et al." if len(last) > 2 else " and ".join(last)
+
+
+def named_sentence(sent: str, links: dict, papers: list) -> str:
+    """The sentence without its citations, except where one stands in for the
+    paper's name: there the name is kept, so the claim still reads as a sentence."""
+    out, at = "", 0
+    for m in _BRACKET.finditer(sent):
+        out += sent[at:m.start()]
+        at = m.end()
+        idx = [int(t[1:]) - 1 for t in dict.fromkeys(_targets(m.group(1), links))]
+        names = [n for n in (_short_name(papers[i]) for i in idx if 0 <= i < len(papers)) if n]
+        rest = sent[at:].strip(" .,;:!?")
+        if names and rest and _NEEDS_NAME.search(re.sub(r"^[-*•\d.\s]+", "", out)):
+            out += " and ".join(names)
+    return _tidy(out + sent[at:])
+
+
+def _tidy(sent: str) -> str:
+    sent = re.sub(r"^[-*•\d.\s]+", "", sent)
+    sent = re.sub(r"\s+", " ", re.sub(r"\*\*|__", "", sent))
+    return re.sub(r"\s+([.,;:])", r"\1", sent).strip()
+
+
+def cited_sentences(answer: str, links: dict, papers: list | None = None) -> list[tuple]:
     """(sentence without citations, [paper indexes, 0-based]) for each sentence
-    of the answer body that cites at least one retrieved paper."""
+    of the answer body that cites at least one retrieved paper. With papers, each
+    entry also has the sentence as named_sentence writes it."""
     body = (answer or "").split("\n---\n")[0]  # the trust summary and notes follow a rule
     out = []
     for line in body.split("\n"):
@@ -88,11 +122,10 @@ def cited_sentences(answer: str, links: dict) -> list[tuple[str, list[int]]]:
             targets = [t for m in _BRACKET.finditer(sent) for t in _targets(m.group(1), links)]
             if not targets:
                 continue
-            clean = _BRACKET.sub("", sent)
-            clean = re.sub(r"^[-*•\d.\s]+", "", clean)
-            clean = re.sub(r"\s+([.,;:])", r"\1", re.sub(r"\*\*|__", "", clean)).strip()
+            clean = _tidy(_BRACKET.sub("", sent))
             if len(clean) >= 12:
-                out.append((clean, [int(t[1:]) - 1 for t in dict.fromkeys(targets)]))
+                entry = (clean, [int(t[1:]) - 1 for t in dict.fromkeys(targets)])
+                out.append(entry if papers is None else (*entry, named_sentence(sent, links, papers)))
     return out[:MAX_SENTENCES]
 
 
@@ -372,21 +405,21 @@ def support_check(answer: str, links: dict, papers: list, invoke=None, text_for=
     """One entry per (cited sentence, cited paper): the closest passage and,
     when the LLM answered, whether it supports the sentence."""
     shown = list(papers or [])[:8]
-    sents = cited_sentences(answer, links)
-    wanted = sorted({i for _, idx in sents for i in idx if 0 <= i < len(shown)})
+    sents = cited_sentences(answer, links, shown)
+    wanted = sorted({i for _, idx, _ in sents for i in idx if 0 <= i < len(shown)})
     deadline = time.monotonic() + _fulltext_budget()
     text_for = text_for or (lambda p: fulltext(getattr(p, "pdf_url", ""), deadline=deadline))
     texts = _texts_within_budget(wanted, lambda i: text_for(shown[i]))
 
     rows, items = [], []
-    for sent, idx in sents:
+    for match, idx, sent in sents:
         for i in idx:
             if not 0 <= i < len(shown):
                 continue
             p, full = shown[i], texts.get(i)
             source = "full text" if full else "abstract"
             cands = passages(full) if full else passages(p.abstract or "", words=90, step=60)
-            rows.append({"sentence": sent, "paper": i, "source": source})
+            rows.append({"sentence": sent, "match": match, "paper": i, "source": source})
             items.append((sent, cands))
     if not rows:
         return []
