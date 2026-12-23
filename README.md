@@ -63,7 +63,7 @@ Measured on 19 December 2026 on one Windows PC with other jobs using the CPU, wi
 | Are LSTMs still competitive with transformers for time series? | not measured | 19.7 s (1 run) | 31.3 s |
 | Does dropout still help when training large language models? | not measured | 19.3 s (1 run) | 23.5 s |
 
-On the free Render server (0.1 CPU; 23 December 2026, one run each) the speculative decoding question showed its answer at 38.9 s and 42.8 s in two runs. Reading the papers' PDFs is slow there: with the 45 s budget the checks finished at 101.7 s with full text for all 10 checked claims; with the 25 s budget now set for Render they finished at 88.5 s with full text for 6 of 11. The other claims were checked against abstracts.
+On the free Render server (0.1 CPU; 23 December 2026, one run each) the speculative decoding question showed its answer at 38.9 s and 42.8 s in two runs. Reading the papers' PDFs is slow there: with the 45 s budget the checks finished at 101.7 s with full text for all 10 checked claims; with the 25 s budget now set for Render they finished at 88.5 s with full text for 6 of 11. The other claims were checked against abstracts. Five later runs on the same day, after the writer's instructions changed: with one search the answer showed at 35.7 to 42.4 s (3 runs, checks done at 64.3 to 79.9 s). When the critic judges the evidence stale and searches again, it takes longer: 60.8 s in one run, and 76.8 s in one just after a restart (checks done at 92.1 and 114.7 s).
 
 What changed:
 
