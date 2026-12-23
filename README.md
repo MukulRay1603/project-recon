@@ -84,16 +84,18 @@ Quality on the same questions after the change: all citations in the 3 runs afte
 
 ## The web page
 
-- **Saved example:** "See a finished example" shows a real result recorded on 23 December 2026 (`web/example.json`) at once, without the server. Useful while a sleeping free server wakes up.
-- **Progress:** six stages (plan, search, counter-evidence, critique, write, verify) fill in as the pipeline streams them. The answer appears when it is written; "Checking cited claims against the paper text" shows until the checks arrive.
-- **Verdict:** the critic's verdict, how many citations match a retrieved paper, extra searches and run time.
-- **Evidence by year:** every paper and counter-evidence paper on one timeline, coloured by its reliability label and sized by citations, so old or contested evidence is visible at a glance.
-- **Answer:** citations are buttons that open the cited paper; citations that match no retrieved paper are marked in red. Copy the answer or download it as Markdown with a reference list.
-- **Sources:** papers, counter-evidence, web results and extracted claims, with label filters and sorting. Switch between a compact list and a shelf of paper previews: each paper is drawn as a typeset page (venue, title, authors, abstract) that tilts toward the pointer.
-- **Citation previews:** hovering over a citation shows the cited paper as a small page.
-- **Reader:** a side panel that opens the paper as a full page, with a Read PDF button when OpenAlex or Semantic Scholar reports an open-access copy, the reliability score and the reason for its label, and the answer sentences that cite the paper. In browsers with view transitions the preview grows into the page; elsewhere the panel slides in. Arrow keys move between papers.
+The answer is shown as a marked-up page. Each cited sentence is highlighted by what its check found: green for backed, yellow for partly backed, pink for not backed. Those three colours mean nothing else on the page.
 
-The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. Fonts are bundled in `web/fonts/`: Geist for the interface and Newsreader for reading, both under the SIL Open Font License (license files alongside). It follows the system light or dark setting and works on phones.
+- **Saved example:** "Open this finished example" shows a real result recorded on 23 December 2026 (`web/example.json`) at once, without the server. The front page quotes three sentences from it, and a test fails if the quotes and the file differ.
+- **Progress:** six stages (plan, search, disagree, critique, write, check) fill in as the pipeline streams them, with a clock. The answer appears when it is written; the highlights follow when the checks finish.
+- **Margin notes:** beside each checked sentence, the verdict, the reason and the paper. On small screens, tapping a highlight opens its note under the paragraph.
+- **Summary:** the critic's verdict, how many claim checks came out backed, partly backed and not backed, citations that match a retrieved paper, extra searches and run time.
+- **Evidence chart:** every paper by year and reliability score, coloured by its label and sized by citations. Counter-evidence is not scored, so it has its own lane.
+- **Papers:** each paper is drawn as its first page (venue, title, authors, abstract), or switch to a list. Filter by label and sort. Tabs hold the counter-evidence, claim checks, extracted claims and web results.
+- **Reader:** the paper on one side, and on the other a Read PDF button when there is an open-access copy, the reliability score with its reason, the claim checks with the passage used, and how later papers cite it. Arrow keys move between papers.
+- **Export:** copy the answer or download it as Markdown with a reference list.
+
+Text written by RECON is set in a sans-serif and text from papers in a serif. The page is plain HTML, CSS and JavaScript with no build step and no external requests besides the API. The two font files in `web/fonts/` (51 KB together) are cut down from Mona Sans, under the SIL Open Font License, and renamed because the licence reserves the name. The page follows the system light or dark setting, respects reduced motion and works on phones.
 
 ## Run it locally
 

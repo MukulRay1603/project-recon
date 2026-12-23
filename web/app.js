@@ -1,4 +1,4 @@
-// RECON v2 front end. Plain JavaScript, no build step.
+// RECON front end. Plain JavaScript, no build step.
 // The page is served by the API itself; to host the page elsewhere (for
 // example GitHub Pages) set window.RECON_API to the API's base URL.
 (() => {
@@ -19,15 +19,15 @@
   const STAGES = [
     ["plan", "Plan", ["planner"]],
     ["search", "Search", ["retriever", "retry_retriever"]],
-    ["counter", "Counter-evidence", ["counter_evidence"]],
+    ["counter", "Disagree", ["counter_evidence"]],
     ["critic", "Critique", ["critic"]],
     ["write", "Write", ["synthesizer"]],
-    ["verify", "Verify", ["verifier"]],
+    ["verify", "Check", ["verifier"]],
   ];
   const SUPPORT = {
-    SUPPORTED: ["v-good", "Supported"],
-    PARTIAL: ["v-warn", "Partly supported"],
-    NOT_SUPPORTED: ["v-bad", "Not supported"],
+    SUPPORTED: ["v-good", "Backed"],
+    PARTIAL: ["v-warn", "Partly backed"],
+    NOT_SUPPORTED: ["v-bad", "Not backed"],
     UNCHECKED: ["v-none", "Not judged"],
     NO_TEXT: ["v-none", "No text to check"],
   };
@@ -70,7 +70,7 @@
     get(k, area = "localStorage") { try { return window[area].getItem(k); } catch { return null; } },
     set(k, v, area = "localStorage") { try { window[area].setItem(k, v); } catch { /* not saved */ } },
   };
-  let MODE = store.get("recon-view") === "shelf" ? "shelf" : "list";  // list or shelf
+  let MODE = store.get("recon-papers") === "list" ? "list" : "shelf";  // white pages or a list
   const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
   const HOVER = matchMedia("(hover: hover) and (pointer: fine)");
 
@@ -88,7 +88,7 @@
     const bad = body.split(/;\s*/).some((c) => CITE.bad.has(c.trim()));
     if (bad) return `<span class="cite bad" title="Does not match any retrieved paper">[${body}]</span>`;
     const target = citeTarget(body);
-    if (target) return `<button type="button" class="cite" data-target="${esc(target)}" data-cite="${body}" title="Open the cited source">[${citeName(body)}]</button>`;
+    if (target) return `<button type="button" class="cite" data-target="${esc(target)}" data-cite="${body}" title="Open the cited source">${citeName(body)}</button>`;
     return `<span class="cite">[${body}]</span>`;
   }
   // "[2, 4]" says nothing to a reader, so number citations are shown as authors and year.
@@ -115,8 +115,8 @@
   // Once the checks are in, each citation in the answer shows whether the
   // cited paper backs the sentence it stands in. A citation to several papers
   // shows the least favourable result.
-  const MARKS = { NOT_SUPPORTED: ["m-bad", "\u2715", "Not backed by the cited paper"],
-    PARTIAL: ["m-warn", "~", "Partly backed by the cited paper"], SUPPORTED: ["m-good", "\u2713", "Backed by the cited paper"] };
+  const MARKS = { NOT_SUPPORTED: ["bad", "Not backed"], PARTIAL: ["warn", "Partly backed"], SUPPORTED: ["good", "Backed"] };
+  const WORST = Object.keys(MARKS);
   const plain = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   function markCitations() {
     const rows = RESULT.support || [];
@@ -139,16 +139,88 @@
         if (i > at) { at = i; hits = []; }
         if (i === at) hits.push(r);
       }
-      const worst = Object.keys(MARKS).map((v) => hits.find((r) => r.verdict === v)).find(Boolean);
+      const worst = WORST.map((v) => hits.find((r) => r.verdict === v)).find(Boolean);
       if (!worst) return;
-      const [cls, glyph, text] = MARKS[worst.verdict];
-      btn.classList.add(cls);
+      const text = MARKS[worst.verdict][1];
       btn.title = `${text}. Open the source to see the passage.`;
       btn.setAttribute("aria-label", `${btn.textContent}. ${text}.`);
-      btn.style.setProperty("--n", Math.min(marked++, 14));
-      btn.insertAdjacentHTML("afterbegin", `<i class="cm" aria-hidden="true">${glyph}</i>`);
+      const s = btn.closest(".s");
+      if (s) s._rows = [...(s._rows || []), ...hits.filter((r) => MARKS[r.verdict])];
+    });
+    NOTES = [];
+    $("answer").querySelectorAll(".s").forEach((s) => {
+      if (!s._rows) return;
+      const rows = [...new Set(s._rows)];
+      const worst = WORST.map((v) => rows.find((r) => r.verdict === v)).find(Boolean);
+      s.classList.add("hl", MARKS[worst.verdict][0]);
+      s.style.setProperty("--n", Math.min(marked++, 14));
+      s.dataset.note = NOTES.length;
+      NOTES.push({ s, rows, worst });
     });
     $("cite-key").classList.toggle("hidden", !marked);
+    renderNotes();
+  }
+
+  // Wraps each sentence of the answer so it can be highlighted once checked.
+  function wrapSentences() {
+    $("answer").querySelectorAll("p, li").forEach((block) => {
+      let span = null;
+      const add = (n) => {
+        if (!span) { span = document.createElement("span"); span.className = "s"; block.insertBefore(span, n.parentNode === block ? n : null); }
+        span.append(n);
+      };
+      for (const node of [...block.childNodes]) {
+        if (node.nodeType !== 3) { add(node); continue; }
+        const parts = node.data.split(/(?<=[.!?])(\s+)(?=["\u201c(]?[A-Z])/);
+        if (parts.length === 1) { add(node); continue; }
+        parts.forEach((t) => {
+          const piece = document.createTextNode(t);
+          block.insertBefore(piece, node);
+          if (/^\s+$/.test(t)) span = null; else if (t) add(piece);
+        });
+        node.remove();
+      }
+    });
+  }
+
+  // ---------- margin notes: what each check found, beside its sentence ----------
+  let NOTES = [];
+  const shortName = (p) => {
+    const a = (p.authors || []).map((x) => String(x).trim().split(/\s+/).pop());
+    return `${a.length > 2 ? `${a[0]} et al.` : a.join(" & ") || "Unknown author"}, ${yr(p.year)}`;
+  };
+  function renderNotes() {
+    const box = $("notes");
+    if (!NOTES.length) {
+      box.style.minHeight = "";
+      box.innerHTML = RESULT.checks_pending
+        ? '<p class="waiting">Checking each cited claim against its paper. The highlights appear when this finishes.</p>' : "";
+      return;
+    }
+    box.innerHTML = NOTES.map(({ rows, worst }, i) => {
+      const [cls, name] = MARKS[worst.verdict];
+      const same = rows.filter((r) => r.verdict === worst.verdict).length;
+      const head = rows.length > 1 && same < rows.length ? `${name} by ${same} of ${rows.length} papers` : name;
+      return `<button type="button" class="note ${cls}" data-note="${i}" style="--n:${Math.min(i, 14)}"><b>${head}</b>` +
+        `<span>${esc(worst.reason)}</span><span class="who">${esc(shortName(SOURCES[worst.paper] || {}))}</span></button>`;
+    }).join("");
+    placeNotes();
+  }
+  // Each note sits level with its sentence, pushed down when the one above needs the room.
+  function placeNotes() {
+    const box = $("notes"), els = [...box.querySelectorAll(".note")];
+    if (!els.length || getComputedStyle(box).display === "none") return;
+    const top = box.getBoundingClientRect().top;
+    const at = NOTES.map(({ s }) => s.getClientRects()[0].top - top), tall = els.map((e) => e.offsetHeight);
+    let y = 0;
+    els.forEach((e, i) => { y = Math.max(y, at[i]); e.style.top = `${y}px`; y += tall[i] + 10; });
+    box.style.minHeight = `${y}px`;
+  }
+  function pairNote(i, on) {
+    const n = NOTES[i];
+    if (!n) return;
+    n.s.classList.toggle("on", on);
+    $("notes").querySelector(`[data-note="${i}"]`)?.classList.toggle("on", on);
   }
 
   function inline(s) {
@@ -209,11 +281,16 @@
     $("steps").innerHTML = STAGES.map(([key, name]) => {
       const cls = runStage && runStage[0] === key ? "run" : key in ms ? "done" : "";
       const t = key in ms ? `${(ms[key] / 1000).toFixed(1)} s` : "";
-      return `<li class="${cls}">${esc(name)}<span class="ms">${t}</span></li>`;
+      return `<li class="${cls}"${cls === "run" ? ' aria-current="step"' : ""}>${esc(name)}<span class="ms">${t}</span></li>`;
     }).join("");
-    $("step-now").textContent = running ? `${LABEL[running] || running}...` : "";
-    const finished = STAGES.filter(([key]) => key in ms && !(runStage && runStage[0] === key)).length;
-    $("bar-fill").style.width = `${Math.min(100, ((finished + (running ? 0.5 : 0)) / STAGES.length) * 100)}%`;
+    $("step-now").textContent = running ? LABEL[running] || running : "";
+  }
+  let clockTimer;
+  function clock(on) {
+    clearInterval(clockTimer);
+    if (!on) return;
+    const t0 = Date.now(), tick = () => { $("clock").textContent = `${Math.round((Date.now() - t0) / 1000)} s`; };
+    tick(); clockTimer = setInterval(tick, 1000);
   }
 
   // ---------- result ----------
@@ -229,18 +306,18 @@
       ...(res.counter_evidence || []).map((p, i) => ({ ...p, kind: "counter", idx: i, rank: i })),
     ];
 
+    document.body.classList.add("answered");
+    $("result").classList.remove("hidden");  // shown first so the chart and notes can measure
     renderVerdict(res);
-    countUp($("verdict"));
     $("answer").innerHTML = markdown(res.answer || "No answer was generated.");
+    wrapSentences();
     markCitations();
     $("asked").textContent = ASKED;
-    [...$("answer").children].forEach((el, k) => el.style.setProperty("--i", Math.min(k, 14)));
     $("n-papers").textContent = (res.papers || []).length;
     $("n-counter").textContent = (res.counter_evidence || []).length;
     $("n-web").textContent = (res.web || []).length;
     $("n-claims").textContent = (res.claims || []).length;
     $("n-checks").textContent = res.checks_pending ? "…" : (res.support || []).length;
-    $("result").classList.remove("hidden");  // shown first so the timeline can measure its width
     renderTimeline();
     selectTab("papers");
     renderTrace(res);
@@ -269,6 +346,7 @@
     if (!RESULT || !RESULT.checks_pending) return;
     Object.assign(RESULT, { checks_pending: false, checks_failed: true });
     renderVerdict(RESULT);
+    renderNotes();
     $("n-checks").textContent = "0";
   }
 
@@ -285,25 +363,25 @@
     const papers = res.papers || [];
     const counter = res.counter_evidence || [];
     const ss = res.support_summary || {};
+    const judged = ss.checked ? [["good", ss.supported, "backed"], ["warn", ss.partial, "partly backed"], ["bad", ss.not_supported, "not backed"]].filter((x) => x[1]) : [];
+    const ledger = res.checks_pending ? '<div class="ledger wait"><p>Checking cited claims against the papers</p><div class="led-bar"><i></i></div></div>'
+      : judged.length ? `<div class="ledger"><p>${esc(ss.checked)} claim checks: ${judged.map(([, n, t]) => `${esc(n)} ${t}`).join(", ")}</p>` +
+        `<div class="led-bar" aria-hidden="true">${judged.map(([c, n]) => `<i class="${c}" style="flex-grow:${Number(n)}"></i>`).join("")}</div></div>` : "";
     const facts = [
       ...(res.off_topic ? ['<li class="warn">Outside machine learning, so the papers may fit poorly</li>'] : []),
       `<li><b>${papers.length}</b> papers</li>`,
       `<li><b>${counter.length}</b> counter-evidence</li>`,
       cc.total ? `<li><b>${cc.grounded} of ${cc.total}</b> citations match a retrieved paper</li>` : "<li>No citations to check</li>",
-      ...(res.checks_pending ? ['<li class="pending">Checking cited claims against the paper text…</li>'] : []),
       ...(res.checks_failed ? ['<li class="warn">The claim checks did not finish</li>'] : []),
-      ...(ss.checked ? [`<li><b>${ss.supported} of ${ss.checked}</b> cited claims backed by the paper text</li>`] : []),
-      ...(ss.not_supported ? [`<li class="warn"><b>${ss.not_supported}</b> not backed, see Checks</li>`] : []),
-      `<li><b>${esc(res.retries)}</b> extra searches</li>`,
+      `<li><b>${esc(res.retries)}</b> extra search${res.retries === 1 ? "" : "es"}</li>`,
       ...(SOURCES.some((p) => p.retracted)
         ? [`<li class="warn"><b>${SOURCES.filter((p) => p.retracted).length}</b> retracted, marked in red</li>`] : []),
-      `<li><b>${(res.latency_ms / 1000).toFixed(1)} s</b></li>`,
+      `<li>took <b>${(res.latency_ms / 1000).toFixed(1)} s</b></li>`,
     ];
-    $("verdict").style.setProperty("--tone", `var(--${{ "tone-good": "current", "tone-warn": "decline", "tone-bad": "super" }[tone] || "accent"})`);
     $("verdict").innerHTML =
-      `<span class="badge ${tone}">${esc(name || res.verdict || "Unknown")}</span>` +
-      `<p class="v-text">${esc(text)} ${esc(res.critic_notes || "")}</p>` +
-      `<ul class="facts">${facts.join("")}</ul>`;
+      `<p class="v-text"><b class="${tone}">${esc(name || res.verdict || "Unknown")}.</b> ${esc(text)}</p>` +
+      ledger +
+      `<ul class="facts">${facts.join("")}</ul>` + (res.critic_notes ? `<p class="critic">On the papers: ${esc(res.critic_notes)}</p>` : "");
   }
 
   function renderTrace(res) {
@@ -313,59 +391,53 @@
         `<td class="n">${esc(t.llm_calls)}</td><td class="n">${esc(t.input_tokens)} / ${esc(t.output_tokens)}</td></tr>`).join("");
   }
 
-  // Whole numbers in <b> count up from zero once, when the result appears.
-  function countUp(root) {
-    if (REDUCED.matches) return;
-    root.querySelectorAll("b").forEach((el) => {
-      const m = el.textContent.match(/^(\d+)( of \d+)?$/);
-      if (!m) return;
-      const end = Number(m[1]), rest = m[2] || "", t0 = performance.now(), dur = 700;
-      const tick = (now) => {
-        const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
-        el.textContent = `${Math.round(end * e)}${rest}`;
-        if (k < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
-  }
-
+  // Papers by year (across) and reliability (up). Counter-evidence is not
+  // scored, so it sits in its own lane underneath.
   function renderTimeline() {
     const box = $("timeline");
-    const key = (p) => (p.kind === "counter" ? "COUNTER" : p.label || "NONE");
+    const key = (p) => (p.kind === "counter" ? "COUNTER" : p.retracted ? "RETRACTED" : p.label || "NONE");
     const counts = {};
     for (const p of SOURCES) counts[key(p)] = (counts[key(p)] || 0) + 1;
     $("legend").innerHTML = SIGNALS.filter(([k]) => counts[k]).map(([k, name]) =>
-      `<span class="s-${k}"><i style="background:var(--c)"></i>${esc(name)} ${counts[k]}</span>`).join("") +
-      (counts.COUNTER ? `<span><i class="ring"></i>Counter-evidence ${counts.COUNTER}</span>` : "");
+      `<span class="s-${k}"><i></i>${esc(name)} ${counts[k]}</span>`).join("") +
+      (counts.COUNTER ? `<span class="s-COUNTER"><i></i>Counter-evidence ${counts.COUNTER}</span>` : "");
 
     const items = SOURCES.filter((p) => Number(p.year) > 1900);
-    if (!items.length) { box.style.height = ""; box.innerHTML = '<p class="empty">No dated papers.</p>'; return; }
+    if (!items.length) { box.style.height = "auto"; box.innerHTML = '<p class="empty">No dated papers.</p>'; return; }
+    box.style.height = "";
+    const W = box.clientWidth, H = box.clientHeight, left = W > 720 ? 92 : 40, lane = 46, base = 26;
     const years = items.map((p) => Number(p.year));
     let lo = Math.min(...years), hi = Math.max(...years);
     if (hi - lo < 4) { lo -= 2; hi += 2; }
-    const x = (y) => 3 + ((y - lo) / (hi - lo)) * 94;  // percent, with margins
-    const perTick = box.clientWidth < 560 ? 2 : 1;  // fewer year labels on narrow screens
-    const step = (hi - lo > 24 ? 5 : hi - lo > 10 ? 2 : 1) * perTick;
-    let ticks = "";
-    for (let y = Math.ceil(lo / step) * step; y <= hi; y += step) ticks += `<span class="tl-tick" style="left:${x(y)}%">${y}</span>`;
+    const x = (y) => left + 24 + ((y - lo) / (hi - lo)) * (W - left - 52);
+    const rels = items.filter((p) => p.reliability != null).map((p) => Number(p.reliability));
+    const rLo = Math.max(0, Math.floor((Math.min(0.5, ...rels) - 0.05) * 10) / 10), rHi = Math.min(1, Math.ceil((Math.max(0.7, ...rels) + 0.05) * 10) / 10);
+    const y = (r) => 16 + (1 - (r - rLo) / (rHi - rLo)) * (H - base - lane - 30);
+    const step = Math.max(1, Math.ceil(((hi - lo) * 46) / (W - left)));
+    let marks = "";
+    for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) marks += `<span class="tick-x" style="left:${x(t)}px">${t}</span>`;
+    for (const r of [rLo, (rLo + rHi) / 2, rHi]) marks += `<span class="tick-y" style="top:${y(r)}px"><em>${r.toFixed(2)}</em></span>`;
+    if (counts.COUNTER) marks += `<span class="lane" style="bottom:${base}px;height:${lane - 10}px"><em>Not scored</em></span>`;
 
-    // Stack papers from the same year so dots do not hide each other.
-    const perYear = {};
     const maxCites = Math.max(1, ...items.map((p) => Number(p.citations) || 0));
-    const order = items.slice().sort((a, b) => a.year - b.year);
+    const placed = [];
     const dots = items.map((p) => {
-      const y = Number(p.year);
-      const level = (perYear[y] = (perYear[y] || 0) + 1) - 1;
-      const size = 10 + 16 * (Math.log10(1 + (Number(p.citations) || 0)) / Math.log10(1 + maxCites));
-      const label = p.kind === "counter" ? "Counter-evidence" : SIGNAL_NAME[p.label] || "Unscored";
-      return `<button type="button" class="dot ${signalClass(p)}${p.kind === "counter" ? " counter" : ""}" data-src="${SOURCES.indexOf(p)}"` +
-        ` style="--i:${order.indexOf(p)};left:${x(y)}%;bottom:${8 + level * 22}px;width:${size.toFixed(1)}px;height:${size.toFixed(1)}px"` +
-        ` title="${esc(p.title)} (${esc(p.year)}), ${esc(label)}, ${num(p.citations)} citations"` +
-        ` aria-label="${esc(p.title)}, ${esc(p.year)}, ${esc(label)}"></button>`;
+      const d = 13 + 17 * (Math.log10(1 + (Number(p.citations) || 0)) / Math.log10(1 + maxCites));
+      const cy = p.kind === "counter" || p.reliability == null ? H - base - (lane - 10) / 2 : y(Number(p.reliability));
+      let cx = x(Number(p.year));
+      // Step aside, left then right, until the dot no longer covers another one.
+      for (let k = 1, x0 = cx; k < 24 && placed.some((q2) => Math.hypot(q2.cx - cx, q2.cy - cy) < (q2.d + d) / 2 + 2); k++) {
+        cx = Math.min(W - d / 2, Math.max(left + d / 2, x0 + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 7));
+      }
+      placed.push({ cx, cy, d });
+      const label = p.kind === "counter" ? "Counter-evidence" : tagFor(p);
+      const rel = p.reliability != null ? `, reliability ${Number(p.reliability).toFixed(2)}` : "";
+      return `<button type="button" class="dot ${signalClass(p)}" data-src="${SOURCES.indexOf(p)}"` +
+        ` style="left:${cx.toFixed(1)}px;top:${cy.toFixed(1)}px;width:${d.toFixed(1)}px;height:${d.toFixed(1)}px"` +
+        ` title="${esc(p.title)} (${yr(p.year)}), ${esc(label)}${rel}, ${num(p.citations)} citations"` +
+        ` aria-label="${esc(p.title)}, ${yr(p.year)}, ${esc(label)}${rel}"></button>`;
     });
-    const tallest = Math.max(...Object.values(perYear));
-    box.style.height = `${Math.max(96, 40 + tallest * 22)}px`;
-    box.innerHTML = ticks + dots.join("");
+    box.innerHTML = marks + dots.join("");
   }
 
   function renderFilters() {
@@ -418,7 +490,7 @@
     return `<li class="shelf-item" style="--i:${Math.min(n, 12)}">` +
       `<button type="button" class="thumb ${signalClass(p)}" data-src="${i}" aria-label="${esc(p.title)}, ${yr(p.year)}, ${esc(tagFor(p))}">` +
       `${sheet(p, "sm")}</button>` +
-      `<span class="shelf-cap"><span class="lbl">${esc(tagFor(p))}</span>${yr(p.year)}, ${num(p.citations)} cites${rel}</span></li>`;
+      `<span class="shelf-cap ${signalClass(p)}"><span class="lbl">${esc(tagFor(p))}</span>${yr(p.year)}, ${num(p.citations)} cites${rel}</span></li>`;
   }
 
   function paperRow(p, n) {
@@ -449,12 +521,12 @@
 
   function renderList() {
     const list = $("list");
-    list.className = "list";
+    list.className = `list ${TAB}`;
     document.querySelectorAll(".mode").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === MODE)));
     $("list-tools").classList.toggle("hidden", TAB === "claims" || TAB === "web" || TAB === "checks");
     if (TAB === "checks") {
       VIEW = SOURCES.map((p, i) => i).filter((i) => SOURCES[i].kind === "paper");
-      list.innerHTML = (RESULT.support || []).map(checkRow).join("") ||
+      list.innerHTML = (RESULT.support || []).map((r) => checkRow(r)).join("") ||
         '<li class="empty">No cited sentences to check.</li>';
       return;
     }
@@ -491,12 +563,8 @@
       t.setAttribute("aria-selected", String(on));
       t.tabIndex = on ? 0 : -1;
     });
-    moveInk();
+    $("panel").setAttribute("aria-label", document.querySelector('.tab[aria-selected="true"]').firstChild.data.trim());
     renderFilters(); renderList();
-  }
-  function moveInk() {
-    const t = document.querySelector('.tab[aria-selected="true"]'), ink = document.querySelector(".tab-ink");
-    if (t && ink) { ink.style.left = `${t.offsetLeft + 8}px`; ink.style.width = `${t.offsetWidth - 16}px`; }
   }
 
   // ---------- reader ----------
@@ -573,13 +641,13 @@
     void body.offsetWidth;  // restart the swap animation
     body.classList.add("swap");
     body.innerHTML =
+      `<div class="desk">${sheet(p, "lg")}</div><div class="r-side">` +
       `<div class="r-kind">${kind}</div>` +
-      `<div class="desk">${sheet(p, "lg")}</div>` +
       `<p class="r-meta">${num(p.citations)} citations${source ? `, found via ${esc(source)}` : ""}${L.pdf ? ", open-access PDF available" : ""}</p>` +
       `<div class="r-links">${links}</div>` +
       rel +
-      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") +
-      `<div id="r-late">${lateBlocks(p)}</div>`;
+      `<div id="r-late">${lateBlocks(p)}</div>` +
+      (cited.length ? `<h3>Cited in the answer</h3><ul class="r-cited">${cited.map((s) => `<li>${s}</li>`).join("")}</ul>` : "") + "</div>";
     body.scrollTop = 0;
     $("r-copy").addEventListener("click", (e) => copyText(reference(p), e.currentTarget, "Copied"));
   }
@@ -658,14 +726,16 @@
   }
 
   // ---------- run ----------
-  let hideTimer;
   const IDLE_MS = 240000;  // give up if the stream sends nothing for 4 minutes
   async function run(question, decay) {
-    clearTimeout(hideTimer);
     hidePeek();
     $("error").classList.add("hidden");
     $("result").classList.add("hidden");
     $("progress").classList.remove("hidden");
+    document.body.classList.add("asked");
+    document.body.classList.toggle("answered", false);
+    scrollTo({ top: 0, behavior: "instant" });
+    clock(true);
     const done = [];
     showSteps(done, "planner");
     const r = await fetch(`${API}/research/stream`, {
@@ -702,10 +772,11 @@
           showSteps(done, payload.next);
         } else if (ev === "result") {
           got = true;
-          showSteps(done, null);
-          hideTimer = setTimeout(() => $("progress").classList.add("hidden"), 600);  // step times stay in Run details
+          clock(false);
+          $("progress").classList.add("hidden");  // step times stay in Run details
           if (payload.session_id) store.set("recon-session", payload.session_id, "sessionStorage");
           render(payload);
+          scrollTo({ top: 0, behavior: "instant" });
           announce(payload.answer_failed ? "No answer could be written." : `Answer ready. Verdict: ${payload.verdict}.`);
         } else if (ev === "checks") {
           applyChecks(payload);
@@ -745,13 +816,16 @@
       if (go.disabled) return;  // a live run started meanwhile
       $("error").classList.add("hidden");
       $("progress").classList.add("hidden");
+      document.body.classList.add("asked");
       ASKED = ex.question || "";
       render(ex.result);
       const note = $("example-note");
       note.textContent = `Saved run of "${ex.question}" from ${ex.date}, shown as it was returned. ` +
         "Ask your own question above for a live run.";
       note.classList.remove("hidden");
-      $("result").scrollIntoView({ behavior: REDUCED.matches ? "auto" : "smooth", block: "start" });
+      scrollTo({ top: 0, behavior: "instant" });
+      placeNotes();
+      $("asked").focus({ preventScroll: true });
     } catch {
       $("error").textContent = "The saved example could not be loaded.";
       $("error").classList.remove("hidden");
@@ -767,7 +841,10 @@
     go.disabled = $("demo").disabled = true; go.classList.add("busy"); go.querySelector(".go-label").textContent = "Researching";
     try { await run(question, $("decay").value); }
     catch (err) {
+      clock(false);
       $("progress").classList.add("hidden");
+      document.body.classList.toggle("asked", false);
+      document.body.classList.toggle("answered", false);
       $("error").textContent = err.message || String(err);
       $("error").classList.remove("hidden");
     }
@@ -796,21 +873,9 @@
   });
   document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => {
     MODE = b.dataset.mode;
-    store.set("recon-view", MODE);
+    store.set("recon-papers", MODE);
     renderList();
   }));
-  // Thumbnails tilt toward the pointer (mouse only, and not with reduced motion).
-  $("list").addEventListener("pointermove", (e) => {
-    const t = e.target.closest(".thumb");
-    if (!t || !HOVER.matches || REDUCED.matches) return;
-    const r = t.getBoundingClientRect();
-    t.style.setProperty("--rx", `${((e.clientY - r.top) / r.height - 0.5) * -8}deg`);
-    t.style.setProperty("--ry", `${((e.clientX - r.left) / r.width - 0.5) * 10}deg`);
-  });
-  $("list").addEventListener("pointerout", (e) => {
-    const t = e.target.closest(".thumb");
-    if (t && !t.contains(e.relatedTarget)) { t.style.removeProperty("--rx"); t.style.removeProperty("--ry"); }
-  });
   $("answer").addEventListener("pointerover", (e) => {
     const b = e.target.closest("button.cite");
     if (!b || !HOVER.matches) return;
@@ -819,6 +884,21 @@
   });
   $("answer").addEventListener("pointerout", (e) => {
     if (e.target.closest("button.cite")) hidePeek();
+  });
+  // Pointing at a sentence or its note picks out the other one.
+  for (const id of ["answer", "notes"]) {
+    for (const [type, on] of [["pointerover", true], ["pointerout", false], ["focusin", true], ["focusout", false]]) {
+      $(id).addEventListener(type, (e) => { const el = e.target.closest("[data-note]"); if (el) pairNote(Number(el.dataset.note), on); });
+    }
+  }
+  const openNote = (i) => {
+    if (!NOTES[i]) return;
+    openReader(NOTES[i].worst.paper, SOURCES.map((_, k) => k).filter((k) => SOURCES[k].kind === "paper"));
+    if (innerWidth <= 760) $("r-late").scrollIntoView();  // one column: go to the check, past the abstract
+  };
+  $("notes").addEventListener("click", (e) => {
+    const n = e.target.closest("[data-note]");
+    if (n) openNote(Number(n.dataset.note));
   });
   window.addEventListener("scroll", hidePeek, { passive: true });
   $("timeline").addEventListener("click", (e) => {
@@ -830,6 +910,15 @@
   });
   $("answer").addEventListener("click", (e) => {
     const b = e.target.closest("button.cite");
+    const own = e.target.closest(".note"), s = e.target.closest(".s[data-note]");
+    if (own) { openNote(Number(own.dataset.note)); return; }
+    if (!b && s && getComputedStyle($("notes")).display === "none") {
+      // No margin on small screens, so the note opens under its sentence's paragraph.
+      const block = s.closest("p, li"), old = block.querySelector(".note"), same = old && old.dataset.note === s.dataset.note;
+      if (old) old.remove();
+      if (!same) block.append($("notes").querySelector(`[data-note="${s.dataset.note}"]`).cloneNode(true));
+      return;
+    }
     if (!b) return;
     hidePeek();
     const t = b.dataset.target, n = Number(t.slice(1)) - 1;
@@ -867,7 +956,8 @@
   let resizeTimer;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (RESULT) { renderTimeline(); renderList(); moveInk(); } }, 150);
+    resizeTimer = setTimeout(() => { if (RESULT) { renderTimeline(); placeNotes(); } }, 150);
   });
+  document.fonts?.ready.then(() => { if (NOTES.length) placeNotes(); });
   health();
 })();

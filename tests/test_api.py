@@ -79,7 +79,7 @@ def test_rate_limit(monkeypatch, client):
 def test_web_page_and_assets_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "<title>RECON" in r.text
-    assert client.get("/static/fonts/Geist-Variable.woff2").headers["content-type"] == "font/woff2"
+    assert client.get("/static/fonts/recon-text.woff2").headers["content-type"] == "font/woff2"
     for asset in ("static/app.js", "static/style.css"):
         assert client.get("/" + asset).status_code == 200
 
@@ -188,7 +188,7 @@ def test_client_ip_header_when_configured(monkeypatch):
 
 def test_page_files_revalidate_and_fonts_cache(client):
     assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
-    assert "immutable" in client.get("/static/fonts/Newsreader.woff2").headers["cache-control"]
+    assert "immutable" in client.get("/static/fonts/recon-display.woff2").headers["cache-control"]
 
 
 def test_pdf_link_only_for_http_urls():
@@ -291,3 +291,21 @@ def test_client_is_counted_from_the_end_of_the_proxy_chain(monkeypatch):
     assert key("1.2.3.4, 203.0.113.7, 172.71.0.1, 10.28.0.1") == "203.0.113.7"  # a forged first entry is ignored
     monkeypatch.setenv("RECON_TRUST_PROXY", "0")
     assert key("1.2.3.4") == "10.0.0.1"
+
+
+def test_front_page_quotes_the_saved_example():
+    """The marked-up sentences on the front page must be what the saved run really said."""
+    import html
+    import json
+    import re
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parent.parent / "web"
+    page = html.unescape((web / "index.html").read_text(encoding="utf-8"))
+    support = json.loads((web / "example.json").read_text(encoding="utf-8"))["result"]["support"]
+    verdicts = {"good": "SUPPORTED", "warn": "PARTIAL", "bad": "NOT_SUPPORTED"}
+    marks = re.findall(r'<mark class="hl (\w+)">(.*?)</mark>', page)
+    assert len(marks) == 3
+    for tone, text in marks:
+        parts = [t.strip() for t in text.split("\u2026") if t.strip()]
+        assert any(r["verdict"] == verdicts[tone] and all(t in r["sentence"] for t in parts) for r in support), text

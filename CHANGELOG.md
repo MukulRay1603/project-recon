@@ -22,6 +22,7 @@
 - Support check sees the paper's title, abstract and two closest passages instead of one passage; the writer is told to state numbers only when the abstract gives them; invisible characters and gpt-oss citation marks no longer break citation matching.
 - LLM calls made in worker threads are counted in the per-step trace again.
 - Live on GitHub Pages with the API on Render's free plan. Web search uses Tavily first when `TAVILY_API_KEY` is set, because DuckDuckGo timed out from the hosted server; failed PDF downloads are logged with the host and reason.
+- New page design. Each cited sentence is highlighted by what its claim check found, with the reason in the margin; a chart shows papers by year and reliability; the reader puts the paper and its checks side by side. The page's fonts are now 51 KB. Fixed: in the claim checks list, every row after the first said "this paper" instead of linking to it.
 - The writer gives each finding its own sentence and citation, and no longer names opposing camps the papers do not describe. In a before-and-after test, claims not backed by the cited paper fell from 23% to 4% (README, Evaluation).
 - Demo recording (`docs/demo.gif`, `docs/demo.mp4`). Number citations are shown as authors and year.
 - Each citation in the answer shows whether the cited paper backs that sentence. The result is headed by its question, and verdicts are written in plain words.
